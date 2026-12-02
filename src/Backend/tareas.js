@@ -1,6 +1,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { agregarAlimentoPorTarea } from "./mascota";
+import { obtenerProyectos } from "./proyectos";
+import { registrarTareaCompletadaEnRacha } from "./racha";
 
-const TASKS_STORAGE_KEY = "@octopus/tasks_v1";
+const TASKS_STORAGE_KEY = "@octopus/tasks_v2";
 
 const DEFAULT_TASKS = [
   {
@@ -83,17 +86,65 @@ export async function guardarNuevaTarea(tarea) {
   }
 }
 
+export async function verificarTareaCompletable(taskId, existingTasks) {
+  try {
+    const actual = existingTasks ?? (await obtenerTareas());
+    const target = actual.find((t) => t.id === taskId);
+    if (!target || target.completed) {
+      return { blocked: false };
+    }
+
+    if (taskId === "1") {
+      const hasCreatedTask = actual.some((t) => t.id !== "1" && t.id !== "2");
+      if (!hasCreatedTask) {
+        return {
+          blocked: true,
+          message: "Aun no has completado esta tarea",
+        };
+      }
+    } else if (taskId === "2") {
+      const proyectos = await obtenerProyectos();
+      if (!proyectos || proyectos.length === 0) {
+        return {
+          blocked: true,
+          message: "Aun no has completado esta tarea",
+        };
+      }
+    }
+
+    return { blocked: false };
+  } catch (_e) {
+    return { blocked: false };
+  }
+}
+
 export async function toggleTareaCompletada(taskId) {
   try {
     const actual = await obtenerTareas();
+    const validation = await verificarTareaCompletable(taskId, actual);
+    if (validation.blocked) {
+      return {
+        tasks: null,
+        blocked: true,
+        message: validation.message,
+      };
+    }
+
+    const target = actual.find((t) => t.id === taskId);
+    const wasCompleted = Boolean(target?.completed);
+
     const listaActualizada = actual.map((t) =>
       t.id === taskId ? { ...t, completed: !t.completed } : t,
     );
     await AsyncStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(listaActualizada));
+    if (target && !wasCompleted) {
+      await registrarTareaCompletadaEnRacha();
+      await agregarAlimentoPorTarea(1);
+    }
     notifyListeners(listaActualizada);
-    return listaActualizada;
+    return { tasks: listaActualizada, blocked: false };
   } catch (_e) {
-    return null;
+    return { tasks: null, blocked: false };
   }
 }
 

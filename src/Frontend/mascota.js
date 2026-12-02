@@ -1,9 +1,8 @@
-import { router } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   Animated,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,8 +10,11 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { cerrarSesion } from "../Backend";
+import {
+  alimentarMascotaConPez,
+  obtenerEstadoMascota,
+  subscribeMascota,
+} from "../Backend";
 
 /* ------------------------------------------------------------------ */
 /* Tokens de color extraídos de la configuración de diseño            */
@@ -38,27 +40,156 @@ const COLORS = {
   outlineVariant: "#bec8d2",
 };
 
+function DraggableFish({
+  emoji,
+  label,
+  valueText,
+  count,
+  accentColor,
+  onDragStart,
+  onDragMove,
+  onDropOnRelease,
+}) {
+  const [pan] = useState(() => new Animated.ValueXY());
+  const [isDragging, setIsDragging] = useState(false);
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => {
+          setIsDragging(true);
+          onDragStart?.();
+        },
+        onPanResponderMove: (_evt, gestureState) => {
+          pan.setValue({ x: gestureState.dx, y: gestureState.dy });
+          onDragMove?.(gestureState.moveX, gestureState.moveY);
+        },
+        onPanResponderRelease: (_evt, gestureState) => {
+          setIsDragging(false);
+          onDropOnRelease?.(gestureState.moveX, gestureState.moveY);
+          Animated.spring(pan, {
+            toValue: { x: 0, y: 0 },
+            friction: 6,
+            tension: 70,
+            useNativeDriver: false,
+          }).start();
+        },
+        onPanResponderTerminate: () => {
+          setIsDragging(false);
+          onDropOnRelease?.(-1, -1);
+          Animated.spring(pan, {
+            toValue: { x: 0, y: 0 },
+            friction: 6,
+            tension: 70,
+            useNativeDriver: false,
+          }).start();
+        },
+      }),
+    [pan, onDragStart, onDragMove, onDropOnRelease],
+  );
+
+  const isEmpty = count <= 0;
+
+  return (
+    <View style={[styles.fishSlot, isDragging && styles.fishSlotDragging]}>
+      <Animated.View
+        {...panResponder.panHandlers}
+        style={[
+          styles.fishCard,
+          isEmpty && styles.fishCardEmpty,
+          isDragging && styles.fishCardDragging,
+          {
+            borderColor: isDragging ? accentColor : "rgba(226, 231, 255, 0.9)",
+            transform: [
+              { translateX: pan.x },
+              { translateY: pan.y },
+              { scale: isDragging ? 1.15 : 1 },
+            ],
+          },
+        ]}
+      >
+        <View style={[styles.fishCountBadge, { backgroundColor: accentColor }]}>
+          <Text style={styles.fishCountText}>×{count}</Text>
+        </View>
+        <Text style={[styles.fishEmoji, isEmpty && styles.fishEmojiEmpty]}>
+          {emoji}
+        </Text>
+        <Text style={styles.fishLabel}>{label}</Text>
+        <Text style={[styles.fishValueText, { color: accentColor }]}>
+          {valueText}
+        </Text>
+      </Animated.View>
+    </View>
+  );
+}
+
 export default function MascotaScreen() {
   const { width } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
 
   const isSmall = width < 360;
   const isTablet = width >= 768;
-  const avatarSize = Math.min(Math.max(width * 0.52, 170), 220);
+  const avatarSize = Math.min(Math.max(width * 0.5, 165), 210);
 
-  // Estados de alimentación
-  const [isFeeding, setIsFeeding] = useState(false);
-  const [isFed, setIsFed] = useState(false);
-  const [energyPercent, setEnergyPercent] = useState(85);
+  // Estado persistente de nivel y alimento
+  const [petState, setPetState] = useState({
+    level: 1,
+    feedingsInLevel: 0,
+    requiredFeedings: 3,
+    fish1: 0,
+    fish3: 0,
+  });
   const [showDialogue, setShowDialogue] = useState(false);
-  const [activeTab, setActiveTab] = useState("mascota");
+  const [dialogueText, setDialogueText] = useState({
+    title: "¡Yum! +1 alimentación 🐙💖",
+    subtitle: "¡Octy está creciendo!",
+  });
+  const [isDraggingFish, setIsDraggingFish] = useState(false);
+  const [isHoveringOcty, setIsHoveringOcty] = useState(false);
+
+  const petDropRef = useRef(null);
+  const dropZoneRef = useRef(null);
+  const dialogueTimerRef = useRef(null);
 
   // Animaciones (compatibles con React 19 y React Compiler)
   const [floatAnim] = useState(() => new Animated.Value(0));
   const [danceAnim] = useState(() => new Animated.Value(0));
   const [auraScale] = useState(() => new Animated.Value(1));
   const [dialogueAnim] = useState(() => new Animated.Value(0));
-  const [progressAnim] = useState(() => new Animated.Value(85));
+  const [progressAnim] = useState(() => new Animated.Value(0));
+
+  useEffect(() => {
+    obtenerEstadoMascota().then((state) => {
+      if (state) setPetState(state);
+    });
+
+    const unsubscribe = subscribeMascota((nextState) => {
+      setPetState(nextState);
+    });
+
+    return () => {
+      unsubscribe();
+      if (dialogueTimerRef.current) clearTimeout(dialogueTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const pct =
+      petState.requiredFeedings > 0
+        ? Math.min(
+            100,
+            Math.round(
+              (petState.feedingsInLevel / petState.requiredFeedings) * 100,
+            ),
+          )
+        : 0;
+    Animated.timing(progressAnim, {
+      toValue: pct,
+      duration: 450,
+      useNativeDriver: false,
+    }).start();
+  }, [petState.feedingsInLevel, petState.requiredFeedings, progressAnim]);
 
   // Animación suave de flotación continua (idle float)
   useEffect(() => {
@@ -108,93 +239,109 @@ export default function MascotaScreen() {
     ]).start();
   };
 
-  // Disparar simulación de alimentación
-  const triggerFeedSimulation = () => {
-    if (isFeeding) return;
+  const measureDropZone = () => {
+    petDropRef.current?.measureInWindow((x, y, w, h) => {
+      dropZoneRef.current = { x, y, w, h };
+    });
+  };
 
-    if (isFed) {
-      resetSimulation();
+  const isPointOverOcty = (moveX, moveY) => {
+    const zone = dropZoneRef.current;
+    if (!zone || moveX < 0 || moveY < 0) return false;
+    return (
+      moveX >= zone.x - 24 &&
+      moveX <= zone.x + zone.w + 24 &&
+      moveY >= zone.y - 24 &&
+      moveY <= zone.y + zone.h + 24
+    );
+  };
+
+  const handleFishDragStart = () => {
+    setIsDraggingFish(true);
+    measureDropZone();
+  };
+
+  const handleFishDragMove = (moveX, moveY) => {
+    const over = isPointOverOcty(moveX, moveY);
+    setIsHoveringOcty(over);
+    Animated.spring(auraScale, {
+      toValue: over ? 1.18 : 1,
+      friction: 6,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const handleFishDrop = async (tipo, moveX, moveY) => {
+    setIsDraggingFish(false);
+    setIsHoveringOcty(false);
+
+    const over = isPointOverOcty(moveX, moveY);
+    if (!over) {
+      Animated.spring(auraScale, {
+        toValue: 1,
+        friction: 6,
+        useNativeDriver: true,
+      }).start();
       return;
     }
 
-    setIsFeeding(true);
+    const result = await alimentarMascotaConPez(tipo);
+    if (!result.ok) {
+      Animated.spring(auraScale, {
+        toValue: 1,
+        friction: 6,
+        useNativeDriver: true,
+      }).start();
+      Alert.alert(
+        "Sin alimento disponible",
+        tipo === "fish3"
+          ? "Completa proyectos para conseguir peces dorados (🐠 = 3 alimentaciones)."
+          : "Completa tareas para conseguir peces azules (🐟 = 1 alimentación).",
+      );
+      return;
+    }
+
+    setPetState(result.state);
     triggerDance();
 
-    // Pulso del aura
     Animated.sequence([
       Animated.timing(auraScale, {
-        toValue: 1.25,
-        duration: 400,
+        toValue: 1.28,
+        duration: 280,
         useNativeDriver: true,
       }),
       Animated.timing(auraScale, {
-        toValue: 1.1,
-        duration: 400,
+        toValue: 1,
+        duration: 320,
         useNativeDriver: true,
       }),
     ]).start();
 
-    // Animación de subida de energía a 100%
-    Animated.timing(progressAnim, {
-      toValue: 100,
-      duration: 1200,
-      useNativeDriver: false,
+    setDialogueText(
+      result.leveledUp
+        ? {
+            title: `¡Subiste a Nivel ${result.state.level}! 🎉`,
+            subtitle: "¡Octy está evolucionando contigo!",
+          }
+        : {
+            title: `¡Yum! +${result.value} ${result.value === 1 ? "alimentación" : "alimentaciones"} 🐙💖`,
+            subtitle: `Faltan ${result.state.requiredFeedings - result.state.feedingsInLevel} para el nivel ${result.state.level + 1}`,
+          },
+    );
+
+    setShowDialogue(true);
+    dialogueAnim.setValue(0);
+    Animated.spring(dialogueAnim, {
+      toValue: 1,
+      friction: 5,
+      tension: 40,
+      useNativeDriver: true,
     }).start();
 
-    // Incremento progresivo del contador de energía
-    let current = 85;
-    const interval = setInterval(() => {
-      current += 1;
-      if (current >= 100) {
-        clearInterval(interval);
-        setEnergyPercent(100);
-      } else {
-        setEnergyPercent(current);
-      }
-    }, 60);
-
-    // Aparición del diálogo
-    setTimeout(() => {
-      setShowDialogue(true);
-      dialogueAnim.setValue(0);
-      Animated.spring(dialogueAnim, {
-        toValue: 1,
-        friction: 5,
-        tension: 40,
-        useNativeDriver: true,
-      }).start();
-    }, 500);
-
-    // Finalizar proceso de alimentación
-    setTimeout(() => {
-      setIsFeeding(false);
-      setIsFed(true);
-    }, 1800);
-  };
-
-  // Reiniciar simulación
-  const resetSimulation = () => {
-    setIsFeeding(false);
-    setIsFed(false);
-    setEnergyPercent(85);
-    setShowDialogue(false);
-    progressAnim.setValue(85);
-    auraScale.setValue(1);
-    dialogueAnim.setValue(0);
-  };
-
-  const handleSignOut = () => {
-    Alert.alert("Cerrar sesión", "¿Deseas salir a la pantalla de ingreso?", [
-      { text: "Cancelar", style: "cancel" },
-      {
-        text: "Salir",
-        style: "destructive",
-        onPress: async () => {
-          await cerrarSesion();
-          router.replace("/login");
-        },
-      },
-    ]);
+    if (dialogueTimerRef.current) clearTimeout(dialogueTimerRef.current);
+    dialogueTimerRef.current = setTimeout(() => {
+      setShowDialogue(false);
+    }, 2400);
   };
 
   // Interpolación de rotación del baile
@@ -209,38 +356,15 @@ export default function MascotaScreen() {
   });
 
   return (
-    <SafeAreaView style={styles.screen} edges={["top", "right", "left"]}>
-      {/* ----------------- Header superior ----------------- */}
-      <View style={styles.header}>
-        <View style={styles.brandContainer}>
-          <Text style={styles.brandText}>Octopus</Text>
-        </View>
-
-        <View style={styles.headerActions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Notificaciones"
-            hitSlop={8}
-            style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
-            onPress={() =>
-              Alert.alert(
-                "Notificaciones",
-                "Octy está en excelente estado. ¡Sigue completando tareas!",
-              )
-            }
-          >
-            <Text style={styles.notificationIcon}>🔔</Text>
-          </Pressable>
-        </View>
-      </View>
-
+    <View style={styles.screen}>
       <ScrollView
+        scrollEnabled={!isDraggingFish}
         contentContainerStyle={[
           styles.contentContainer,
           isTablet && styles.tabletContainer,
           {
             paddingHorizontal: isSmall ? 16 : 22,
-            paddingBottom: 96 + Math.max(insets.bottom, 12),
+            paddingBottom: 24,
           },
         ]}
         showsVerticalScrollIndicator={false}
@@ -249,7 +373,9 @@ export default function MascotaScreen() {
         <View style={styles.topInfoSection}>
           <View style={styles.levelBadge}>
             <Text style={styles.levelBadgeIcon}>⭐</Text>
-            <Text style={styles.levelBadgeText}>Nivel 3 · Explorador Marino</Text>
+            <Text style={styles.levelBadgeText}>
+              Nivel {petState.level} · Explorador Marino
+            </Text>
           </View>
 
           <Text style={styles.title}>Octy</Text>
@@ -277,10 +403,10 @@ export default function MascotaScreen() {
             >
               <View style={styles.dialogueRow}>
                 <Text style={styles.dialogueSparkle}>✨</Text>
-                <Text style={styles.dialogueTitle}>¡Yum! +15% Energía vital 🐙💖</Text>
+                <Text style={styles.dialogueTitle}>{dialogueText.title}</Text>
               </View>
               <Text style={styles.dialogueSubtitle}>
-                ¡Octy está al máximo de felicidad!
+                {dialogueText.subtitle}
               </Text>
               <View style={styles.dialogueTail} />
             </Animated.View>
@@ -288,11 +414,16 @@ export default function MascotaScreen() {
         </View>
 
         {/* ----------------- Avatar Mascota y Auras ----------------- */}
-        <View style={styles.petContainer}>
+        <View
+          ref={petDropRef}
+          onLayout={measureDropZone}
+          style={styles.petContainer}
+        >
           {/* Halos luminosos */}
           <Animated.View
             style={[
               styles.haloAura,
+              isHoveringOcty && styles.haloAuraActive,
               {
                 width: avatarSize + 70,
                 height: avatarSize + 70,
@@ -316,10 +447,7 @@ export default function MascotaScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Tocar a Octy"
-            onPress={() => {
-              triggerDance();
-              if (!isFeeding && !isFed) triggerFeedSimulation();
-            }}
+            onPress={triggerDance}
           >
             <Animated.Image
               source={require("../../assets/images/Pulpo_sano.png")}
@@ -343,46 +471,40 @@ export default function MascotaScreen() {
           <View
             style={[
               styles.statusBadge,
-              isFed ? styles.statusBadgeFed : styles.statusBadgeNormal,
+              isHoveringOcty ? styles.statusBadgeFed : styles.statusBadgeNormal,
             ]}
           >
             <Text style={styles.statusBadgeIcon}>
-              {isFed ? "🎉" : "😊"}
+              {isHoveringOcty ? "😋" : "😊"}
             </Text>
             <Text
               style={[
                 styles.statusBadgeText,
-                isFed ? styles.statusBadgeTextFed : styles.statusBadgeTextNormal,
+                isHoveringOcty
+                  ? styles.statusBadgeTextFed
+                  : styles.statusBadgeTextNormal,
               ]}
             >
-              {isFed
-                ? "¡Octy está al 100% lleno y feliz!"
+              {isHoveringOcty
+                ? "¡Suelta el pez para alimentar!"
                 : "¡Octy se siente radiante!"}
             </Text>
           </View>
         </View>
 
-        {/* ----------------- Tarjeta de Energía Vital ----------------- */}
+        {/* ----------------- Tarjeta de Progreso de Nivel ----------------- */}
         <View style={styles.vitalCard}>
           <View style={styles.vitalHeader}>
             <View style={styles.vitalTitleRow}>
-              <Text style={styles.vitalIcon}>⚡</Text>
-              <Text style={styles.vitalTitle}>Energía Vital</Text>
+              <Text style={styles.vitalIcon}>⭐</Text>
+              <Text style={styles.vitalTitle}>
+                Progreso Nivel {petState.level}
+              </Text>
             </View>
 
             <View style={styles.vitalValueRow}>
-              {isFed && (
-                <View style={styles.bonusTag}>
-                  <Text style={styles.bonusTagText}>+15%</Text>
-                </View>
-              )}
-              <Text
-                style={[
-                  styles.energyText,
-                  isFed ? styles.energyTextFed : styles.energyTextNormal,
-                ]}
-              >
-                {energyPercent}%
+              <Text style={[styles.energyText, styles.energyTextNormal]}>
+                {petState.feedingsInLevel}/{petState.requiredFeedings}
               </Text>
             </View>
           </View>
@@ -392,7 +514,6 @@ export default function MascotaScreen() {
             <Animated.View
               style={[
                 styles.vitalFill,
-                isFed && styles.vitalFillFed,
                 {
                   width: progressAnim.interpolate({
                     inputRange: [0, 100],
@@ -404,204 +525,38 @@ export default function MascotaScreen() {
           </View>
         </View>
 
-        {/* ----------------- Botón de Alimentar ----------------- */}
+        {/* ----------------- Peces Arrastrables para Alimentar ----------------- */}
         <View style={styles.actionSection}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Alimentar a Octy"
-            disabled={isFeeding}
-            onPress={triggerFeedSimulation}
-            style={({ pressed }) => [
-              styles.feedButton,
-              isFed && styles.feedButtonFed,
-              isFeeding && styles.feedButtonFeeding,
-              pressed && !isFeeding && styles.feedButtonPressed,
-            ]}
-          >
-            <View style={styles.feedButtonLeft}>
-              <View
-                style={[
-                  styles.feedIconWrapper,
-                  isFed && styles.feedIconWrapperFed,
-                ]}
-              >
-                {isFeeding ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <Text style={styles.feedIconText}>
-                    {isFed ? "✓" : "🍴"}
-                  </Text>
-                )}
-              </View>
+          <Text style={styles.dragHintText}>
+            Arrastra un pez hasta Octy para alimentarlo
+          </Text>
 
-              <View style={styles.feedTextContainer}>
-                <Text
-                  style={[
-                    styles.feedMainText,
-                    isFed && styles.feedMainTextFed,
-                  ]}
-                  numberOfLines={1}
-                >
-                  {isFeeding
-                    ? "¡Alimentando a Octy! ✨"
-                    : isFed
-                      ? "¡Octy está lleno! 🎉"
-                      : "Alimentar con tareas diarias"}
-                </Text>
-                <Text
-                  style={[
-                    styles.feedSubText,
-                    isFed && styles.feedSubTextFed,
-                  ]}
-                  numberOfLines={1}
-                >
-                  {isFeeding
-                    ? "Canjeando tareas completadas..."
-                    : isFed
-                      ? "3 de 3 tareas canjeadas hoy"
-                      : "3 tareas listas (+15% energía)"}
-                </Text>
-              </View>
-            </View>
+          <View style={styles.fishRow}>
+            <DraggableFish
+              emoji="🐟"
+              label="Por tarea"
+              valueText="+1 alimentación"
+              count={petState.fish1}
+              accentColor={COLORS.primaryContainer}
+              onDragStart={handleFishDragStart}
+              onDragMove={handleFishDragMove}
+              onDropOnRelease={(x, y) => handleFishDrop("fish1", x, y)}
+            />
 
-            <View
-              style={[
-                styles.feedActionPill,
-                isFed && styles.feedActionPillFed,
-              ]}
-            >
-              <Text style={styles.feedActionPillText}>
-                {isFed ? "✓" : "+"}
-              </Text>
-            </View>
-          </Pressable>
-
-          {/* Botón para reiniciar y probar de nuevo */}
-          {isFed && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Reiniciar simulación"
-              onPress={resetSimulation}
-              hitSlop={8}
-              style={({ pressed }) => [
-                styles.resetButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.resetButtonIcon}>🔄</Text>
-              <Text style={styles.resetButtonText}>
-                Reiniciar simulación (probar de nuevo)
-              </Text>
-            </Pressable>
-          )}
+            <DraggableFish
+              emoji="🐠"
+              label="Por proyecto"
+              valueText="+3 alimentaciones"
+              count={petState.fish3}
+              accentColor={COLORS.secondaryContainer}
+              onDragStart={handleFishDragStart}
+              onDragMove={handleFishDragMove}
+              onDropOnRelease={(x, y) => handleFishDrop("fish3", x, y)}
+            />
+          </View>
         </View>
       </ScrollView>
-
-      {/* ----------------- Barra Inferior de Navegación ----------------- */}
-      <View
-        style={[
-          styles.bottomNav,
-          {
-            paddingBottom: Math.max(insets.bottom, 8),
-            height: 58 + Math.max(insets.bottom, 8),
-          },
-        ]}
-      >
-        <Pressable
-          style={styles.navItem}
-          onPress={() => router.replace("/home")}
-        >
-          <Text
-            style={[
-              styles.navIcon,
-              activeTab === "hoy" && styles.navIconActive,
-            ]}
-          >
-            📅
-          </Text>
-          <Text
-            style={[
-              styles.navLabel,
-              activeTab === "hoy" && styles.navLabelActive,
-            ]}
-          >
-            Hoy
-          </Text>
-        </Pressable>
-
-        <Pressable
-          style={styles.navItem}
-          onPress={() => router.replace("/proyectos")}
-        >
-          <Text
-            style={[
-              styles.navIcon,
-              activeTab === "proyectos" && styles.navIconActive,
-            ]}
-          >
-            📁
-          </Text>
-          <Text
-            style={[
-              styles.navLabel,
-              activeTab === "proyectos" && styles.navLabelActive,
-            ]}
-          >
-            Proyectos
-          </Text>
-        </Pressable>
-
-        <Pressable
-          style={styles.navItem}
-          onPress={() => {
-            setActiveTab("mascota");
-            triggerDance();
-          }}
-        >
-          <Text
-            style={[
-              styles.navIcon,
-              activeTab === "mascota" && styles.navIconActive,
-            ]}
-          >
-            🐙
-          </Text>
-          <Text
-            style={[
-              styles.navLabel,
-              activeTab === "mascota" && styles.navLabelActive,
-            ]}
-          >
-            Mascota
-          </Text>
-        </Pressable>
-
-        <Pressable
-          style={styles.navItem}
-          onPress={() => {
-            setActiveTab("ajustes");
-            handleSignOut();
-          }}
-        >
-          <Text
-            style={[
-              styles.navIcon,
-              activeTab === "ajustes" && styles.navIconActive,
-            ]}
-          >
-            ⚙️
-          </Text>
-          <Text
-            style={[
-              styles.navLabel,
-              activeTab === "ajustes" && styles.navLabelActive,
-            ]}
-          >
-            Ajustes
-          </Text>
-        </Pressable>
-      </View>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -882,6 +837,80 @@ const styles = StyleSheet.create({
   actionSection: {
     width: "100%",
     gap: 10,
+    zIndex: 20,
+  },
+  haloAuraActive: {
+    backgroundColor: "rgba(0, 177, 123, 0.2)",
+  },
+  dragHintText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.onSurfaceVariant,
+    textAlign: "center",
+  },
+  fishRow: {
+    flexDirection: "row",
+    gap: 12,
+    justifyContent: "center",
+    zIndex: 30,
+  },
+  fishSlot: {
+    flex: 1,
+    zIndex: 10,
+  },
+  fishSlotDragging: {
+    zIndex: 99,
+  },
+  fishCard: {
+    backgroundColor: COLORS.surfaceContainerLowest,
+    borderRadius: 20,
+    paddingVertical: 14,
+    paddingHorizontal: 10,
+    alignItems: "center",
+    gap: 4,
+    borderWidth: 2,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  fishCardEmpty: {
+    opacity: 0.65,
+  },
+  fishCardDragging: {
+    shadowOpacity: 0.2,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  fishCountBadge: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 10,
+  },
+  fishCountText: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: "#ffffff",
+  },
+  fishEmoji: {
+    fontSize: 38,
+    marginTop: 4,
+  },
+  fishEmojiEmpty: {
+    opacity: 0.55,
+  },
+  fishLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: COLORS.onSurface,
+  },
+  fishValueText: {
+    fontSize: 11,
+    fontWeight: "700",
   },
   feedButton: {
     width: "100%",

@@ -1,7 +1,18 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "./supabase";
 
 const DEMO_EMAIL = "demo@octopus.com";
 const DEMO_PASSWORD = "123456";
+const USER_ALIAS_KEY = "@octopus/user_alias";
+
+async function guardarAliasLocal(alias) {
+  if (!alias) return;
+  try {
+    await AsyncStorage.setItem(USER_ALIAS_KEY, alias);
+  } catch (_e) {
+    // Ignorar error de almacenamiento local
+  }
+}
 
 export async function registrarUsuario({ alias, correo, password }) {
   const cleanEmail = correo?.trim().toLowerCase();
@@ -26,6 +37,7 @@ export async function registrarUsuario({ alias, correo, password }) {
         error.message?.includes("Failed") ||
         cleanEmail === DEMO_EMAIL
       ) {
+        await guardarAliasLocal(cleanAlias);
         return {
           data: {
             user: {
@@ -45,9 +57,11 @@ export async function registrarUsuario({ alias, correo, password }) {
       return { data, error };
     }
 
+    await guardarAliasLocal(cleanAlias);
     return { data, error };
   } catch (_err) {
     // Si la llamada lanza excepción directa de conexión
+    await guardarAliasLocal(cleanAlias);
     return {
       data: {
         user: {
@@ -75,6 +89,7 @@ export async function iniciarSesion({ correo, password }) {
     cleanEmail === "usuario@ejemplo.com" ||
     cleanEmail === "admin@octopus.com"
   ) {
+    await guardarAliasLocal("OctoUser");
     return {
       data: {
         user: {
@@ -101,12 +116,14 @@ export async function iniciarSesion({ correo, password }) {
         error.message?.includes("network") ||
         error.message?.includes("Failed")
       ) {
+        const fallbackAlias = cleanEmail?.split("@")[0] || "Usuario Demo";
+        await guardarAliasLocal(fallbackAlias);
         return {
           data: {
             user: {
               id: "demo-user-fallback",
               email: cleanEmail,
-              user_metadata: { alias: "Usuario Demo" },
+              user_metadata: { alias: fallbackAlias },
             },
             session: { access_token: "mock-session-token" },
           },
@@ -116,15 +133,29 @@ export async function iniciarSesion({ correo, password }) {
       return { data, error };
     }
 
+    let resolvedAlias = data?.user?.user_metadata?.alias?.trim();
+    if (!resolvedAlias && data?.user?.id) {
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("alias")
+        .eq("id", data.user.id)
+        .maybeSingle();
+      resolvedAlias = profile?.alias?.trim();
+    }
+    resolvedAlias =
+      resolvedAlias || cleanEmail?.split("@")[0] || "OctoUser";
+    await guardarAliasLocal(resolvedAlias);
     return { data, error };
   } catch (_err) {
     // En caso de excepción de red, permitir acceso temporal
+    const fallbackAlias = cleanEmail?.split("@")[0] || "Usuario Demo";
+    await guardarAliasLocal(fallbackAlias);
     return {
       data: {
         user: {
           id: "demo-user-fallback",
           email: cleanEmail,
-          user_metadata: { alias: "Usuario Demo" },
+          user_metadata: { alias: fallbackAlias },
         },
         session: { access_token: "mock-session-token" },
       },
@@ -135,11 +166,61 @@ export async function iniciarSesion({ correo, password }) {
 
 export async function cerrarSesion() {
   try {
+    await AsyncStorage.removeItem(USER_ALIAS_KEY);
     const { error } = await supabase.auth.signOut();
     return { error };
   } catch (_err) {
     return { error: null };
   }
+}
+
+export async function obtenerNombreUsuario() {
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    let user = sessionData?.session?.user;
+
+    if (!user) {
+      const { data: userData } = await supabase.auth.getUser();
+      user = userData?.user;
+    }
+
+    if (user) {
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("alias")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (profile?.alias?.trim()) {
+        const dbAlias = profile.alias.trim();
+        await guardarAliasLocal(dbAlias);
+        return dbAlias;
+      }
+
+      const metaAlias = user.user_metadata?.alias?.trim();
+      if (metaAlias) {
+        await guardarAliasLocal(metaAlias);
+        return metaAlias;
+      }
+
+      if (user.email) {
+        const emailName = user.email.split("@")[0];
+        await guardarAliasLocal(emailName);
+        return emailName;
+      }
+    }
+  } catch (_err) {
+    // Ignorar y usar respaldo local
+  }
+
+  try {
+    const localAlias = await AsyncStorage.getItem(USER_ALIAS_KEY);
+    if (localAlias?.trim()) return localAlias.trim();
+  } catch (_err) {
+    // Ignorar error de almacenamiento
+  }
+
+  return "Usuario";
 }
 
 export async function obtenerSesion() {

@@ -2,6 +2,7 @@ export {
   cerrarSesion,
   escucharCambiosDeSesion,
   iniciarSesion,
+  obtenerNombreUsuario,
   obtenerSesion,
   registrarUsuario,
 } from "./registrar";
@@ -10,9 +11,24 @@ export {
   obtenerTareas,
   subscribeTasks,
   toggleTareaCompletada,
+  verificarTareaCompletable,
 } from "./tareas";
 export {
   guardarNuevoProyecto,
   obtenerProyectos,
   subscribeProyectos,
+  toggleProyectoCompletado,
 } from "./proyectos";
+export {
+  agregarAlimentoPorProyecto,
+  agregarAlimentoPorTarea,
+  alimentarMascotaConPez,
+  getRequiredFeedingsForLevel,
+  obtenerEstadoMascota,
+  subscribeMascota,
+} from "./mascota";
+export {
+  obtenerRacha,
+  registrarTareaCompletadaEnRacha,
+  subscribeRacha,
+} from "./racha";

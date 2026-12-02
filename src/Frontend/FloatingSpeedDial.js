@@ -8,7 +8,6 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const COLORS = {
   primary: "#006591",
@@ -25,13 +24,11 @@ export default function FloatingSpeedDial({
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [animation] = useState(() => new Animated.Value(0));
-  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
 
   const isTablet = width >= 768;
   const calculatedRight = isTablet ? Math.max(20, (width - 640) / 2 + 20) : 20;
-  const calculatedBottom =
-    bottomOffset ?? 58 + Math.max(insets.bottom, 8) + 16;
+  const calculatedBottom = bottomOffset ?? 16;
 
   const toggleMenu = () => {
     if (isOpen) {

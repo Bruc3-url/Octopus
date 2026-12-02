@@ -1,7 +1,5 @@
-import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,8 +7,11 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { cerrarSesion, obtenerProyectos, subscribeProyectos } from "../Backend";
+import {
+  obtenerProyectos,
+  subscribeProyectos,
+  toggleProyectoCompletado,
+} from "../Backend";
 import FloatingSpeedDial from "./FloatingSpeedDial";
 
 const COLORS = {
@@ -34,12 +35,10 @@ const COLORS = {
 
 export default function ProyectosScreen() {
   const { width } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
   const isTablet = width >= 768;
   const isSmall = width < 360;
 
   const [projects, setProjects] = useState([]);
-  const [activeTab] = useState("proyectos");
 
   useEffect(() => {
     obtenerProyectos().then((guardados) => {
@@ -53,52 +52,15 @@ export default function ProyectosScreen() {
     return unsubscribe;
   }, []);
 
-  const handleSignOut = () => {
-    Alert.alert("Cerrar sesión", "¿Deseas salir a la pantalla de ingreso?", [
-      { text: "Cancelar", style: "cancel" },
-      {
-        text: "Salir",
-        style: "destructive",
-        onPress: async () => {
-          await cerrarSesion();
-          router.replace("/login");
-        },
-      },
-    ]);
-  };
-
   return (
-    <SafeAreaView style={styles.screen} edges={["top", "right", "left"]}>
-      {/* ----------------- Header superior ----------------- */}
-      <View style={styles.header}>
-        <View style={styles.brandContainer}>
-          <Text style={styles.brandText}>Octopus</Text>
-          <Text style={styles.brandSeparator}>/</Text>
-          <Text style={styles.sectionHeaderTitle} numberOfLines={1}>
-            Proyectos
-          </Text>
-        </View>
-
-        <View style={styles.headerActions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Perfil y opciones de sesión"
-            hitSlop={8}
-            onPress={handleSignOut}
-            style={({ pressed }) => [styles.profileAvatar, pressed && styles.pressed]}
-          >
-            <Text style={styles.profileAvatarText}>A</Text>
-          </Pressable>
-        </View>
-      </View>
-
+    <View style={styles.screen}>
       <ScrollView
         contentContainerStyle={[
           styles.contentContainer,
           isTablet && styles.tabletContainer,
           {
             paddingHorizontal: isSmall ? 14 : 18,
-            paddingBottom: 96 + Math.max(insets.bottom, 12),
+            paddingBottom: 96,
           },
         ]}
         showsVerticalScrollIndicator={false}
@@ -125,18 +87,12 @@ export default function ProyectosScreen() {
         <View style={styles.projectsSection}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Tus Proyectos</Text>
-            <Text style={styles.sectionCount}>
-              {projects.length} {projects.length === 1 ? "proyecto" : "proyectos"}
-            </Text>
           </View>
 
           {projects.length === 0 ? (
             <View style={styles.emptyState}>
               <Text style={styles.emptyIcon}>🌊</Text>
-              <Text style={styles.emptyTitle}>Aún no tienes proyectos</Text>
-              <Text style={styles.emptySubtitle}>
-                Crea tu primer proyecto para que Octy comience a construir un nuevo arrecife coral.
-              </Text>
+              <Text style={styles.emptyTitle}>Aún no tienes proyectos agendados</Text>
             </View>
           ) : (
             projects.map((proj) => {
@@ -171,11 +127,26 @@ export default function ProyectosScreen() {
                       ) : null}
                     </View>
 
-                    <View style={styles.typeBadge}>
-                      <Text style={styles.typeBadgeText}>
-                        {proj.type === "deadline" ? "Con plazo" : "Continuo"}
+                    <Pressable
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: Boolean(proj.completed) }}
+                      accessibilityLabel={`Marcar proyecto ${proj.name} como completado`}
+                      onPress={() => toggleProyectoCompletado(proj.id)}
+                      hitSlop={8}
+                      style={[
+                        styles.projectCheckBtn,
+                        proj.completed && styles.projectCheckBtnActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.projectCheckText,
+                          proj.completed && styles.projectCheckTextActive,
+                        ]}
+                      >
+                        {proj.completed ? "✓" : "○"}
                       </Text>
-                    </View>
+                    </Pressable>
                   </View>
 
                   {/* Progreso de subtareas */}
@@ -209,109 +180,8 @@ export default function ProyectosScreen() {
         </View>
       </ScrollView>
 
-      {/* ----------------- Barra Inferior de Navegación ----------------- */}
-      <View
-        style={[
-          styles.bottomNav,
-          {
-            paddingBottom: Math.max(insets.bottom, 8),
-            height: 58 + Math.max(insets.bottom, 8),
-          },
-        ]}
-      >
-        <Pressable
-          style={styles.navItem}
-          onPress={() => router.replace("/home")}
-        >
-          <Text
-            style={[
-              styles.navIcon,
-              activeTab === "hoy" && styles.navIconActive,
-            ]}
-          >
-            📅
-          </Text>
-          <Text
-            style={[
-              styles.navLabel,
-              activeTab === "hoy" && styles.navLabelActive,
-            ]}
-          >
-            Hoy
-          </Text>
-        </Pressable>
-
-        <Pressable
-          style={styles.navItem}
-          onPress={() => { }}
-        >
-          <Text
-            style={[
-              styles.navIcon,
-              activeTab === "proyectos" && styles.navIconActive,
-            ]}
-          >
-            📁
-          </Text>
-          <Text
-            style={[
-              styles.navLabel,
-              activeTab === "proyectos" && styles.navLabelActive,
-            ]}
-          >
-            Proyectos
-          </Text>
-        </Pressable>
-
-        <Pressable
-          style={styles.navItem}
-          onPress={() => router.replace("/mascota")}
-        >
-          <Text
-            style={[
-              styles.navIcon,
-              activeTab === "mascota" && styles.navIconActive,
-            ]}
-          >
-            🐙
-          </Text>
-          <Text
-            style={[
-              styles.navLabel,
-              activeTab === "mascota" && styles.navLabelActive,
-            ]}
-          >
-            Mascota
-          </Text>
-        </Pressable>
-
-        <Pressable
-          style={styles.navItem}
-          onPress={() => {
-            handleSignOut();
-          }}
-        >
-          <Text
-            style={[
-              styles.navIcon,
-              activeTab === "ajustes" && styles.navIconActive,
-            ]}
-          >
-            ⚙️
-          </Text>
-          <Text
-            style={[
-              styles.navLabel,
-              activeTab === "ajustes" && styles.navLabelActive,
-            ]}
-          >
-            Ajustes
-          </Text>
-        </Pressable>
-      </View>
-
       <FloatingSpeedDial />
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -555,6 +425,28 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: "600",
     color: COLORS.onSurfaceVariant,
+  },
+  projectCheckBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: COLORS.surfaceContainer,
+    borderWidth: 1.5,
+    borderColor: COLORS.outlineVariant,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  projectCheckBtnActive: {
+    backgroundColor: COLORS.tertiaryContainer,
+    borderColor: COLORS.tertiaryContainer,
+  },
+  projectCheckText: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: COLORS.outline,
+  },
+  projectCheckTextActive: {
+    color: "#ffffff",
   },
   progressContainer: {
     gap: 6,
