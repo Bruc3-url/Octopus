@@ -4,11 +4,25 @@ import { supabase } from "./supabase";
 const DEMO_EMAIL = "demo@octopus.com";
 const DEMO_PASSWORD = "123456";
 const USER_ALIAS_KEY = "@octopus/user_alias";
+const ACTIVE_USER_ID_KEY = "@octopus/active_user_id";
 
 async function guardarAliasLocal(alias) {
   if (!alias) return;
   try {
     await AsyncStorage.setItem(USER_ALIAS_KEY, alias);
+  } catch (_e) {
+    // Ignorar error de almacenamiento local
+  }
+}
+
+async function guardarUsuarioActivoLocal(userId, alias) {
+  try {
+    if (userId) {
+      await AsyncStorage.setItem(ACTIVE_USER_ID_KEY, String(userId));
+    }
+    if (alias) {
+      await AsyncStorage.setItem(USER_ALIAS_KEY, alias);
+    }
   } catch (_e) {
     // Ignorar error de almacenamiento local
   }
@@ -37,18 +51,19 @@ export async function registrarUsuario({ alias, correo, password }) {
         error.message?.includes("Failed") ||
         cleanEmail === DEMO_EMAIL
       ) {
-        await guardarAliasLocal(cleanAlias);
+        const demoId = `demo:${cleanEmail || "user"}`;
+        await guardarUsuarioActivoLocal(demoId, cleanAlias);
         return {
           data: {
             user: {
-              id: "demo-user-id",
+              id: demoId,
               email: cleanEmail,
               identities: [{ id: "demo-identity" }],
               user_metadata: { alias: cleanAlias },
             },
             session: {
               access_token: "mock-session-token",
-              user: { id: "demo-user-id", email: cleanEmail },
+              user: { id: demoId, email: cleanEmail },
             },
           },
           error: null,
@@ -57,22 +72,26 @@ export async function registrarUsuario({ alias, correo, password }) {
       return { data, error };
     }
 
-    await guardarAliasLocal(cleanAlias);
+    await guardarUsuarioActivoLocal(
+      data?.user?.id || `demo:${cleanEmail || "user"}`,
+      cleanAlias,
+    );
     return { data, error };
   } catch (_err) {
     // Si la llamada lanza excepción directa de conexión
-    await guardarAliasLocal(cleanAlias);
+    const demoId = `demo:${cleanEmail || "user"}`;
+    await guardarUsuarioActivoLocal(demoId, cleanAlias);
     return {
       data: {
         user: {
-          id: "demo-user-id",
+          id: demoId,
           email: cleanEmail,
           identities: [{ id: "demo-identity" }],
           user_metadata: { alias: cleanAlias },
         },
         session: {
           access_token: "mock-session-token",
-          user: { id: "demo-user-id", email: cleanEmail },
+          user: { id: demoId, email: cleanEmail },
         },
       },
       error: null,
@@ -89,11 +108,12 @@ export async function iniciarSesion({ correo, password }) {
     cleanEmail === "usuario@ejemplo.com" ||
     cleanEmail === "admin@octopus.com"
   ) {
-    await guardarAliasLocal("OctoUser");
+    const demoId = `demo:${cleanEmail}`;
+    await guardarUsuarioActivoLocal(demoId, "OctoUser");
     return {
       data: {
         user: {
-          id: "demo-user-id",
+          id: demoId,
           email: cleanEmail,
           user_metadata: { alias: "OctoUser" },
         },
@@ -117,11 +137,12 @@ export async function iniciarSesion({ correo, password }) {
         error.message?.includes("Failed")
       ) {
         const fallbackAlias = cleanEmail?.split("@")[0] || "Usuario Demo";
-        await guardarAliasLocal(fallbackAlias);
+        const demoId = `demo:${cleanEmail || "fallback"}`;
+        await guardarUsuarioActivoLocal(demoId, fallbackAlias);
         return {
           data: {
             user: {
-              id: "demo-user-fallback",
+              id: demoId,
               email: cleanEmail,
               user_metadata: { alias: fallbackAlias },
             },
@@ -144,16 +165,20 @@ export async function iniciarSesion({ correo, password }) {
     }
     resolvedAlias =
       resolvedAlias || cleanEmail?.split("@")[0] || "OctoUser";
-    await guardarAliasLocal(resolvedAlias);
+    await guardarUsuarioActivoLocal(
+      data?.user?.id || `demo:${cleanEmail || "user"}`,
+      resolvedAlias,
+    );
     return { data, error };
   } catch (_err) {
     // En caso de excepción de red, permitir acceso temporal
     const fallbackAlias = cleanEmail?.split("@")[0] || "Usuario Demo";
-    await guardarAliasLocal(fallbackAlias);
+    const demoId = `demo:${cleanEmail || "fallback"}`;
+    await guardarUsuarioActivoLocal(demoId, fallbackAlias);
     return {
       data: {
         user: {
-          id: "demo-user-fallback",
+          id: demoId,
           email: cleanEmail,
           user_metadata: { alias: fallbackAlias },
         },
@@ -166,12 +191,41 @@ export async function iniciarSesion({ correo, password }) {
 
 export async function cerrarSesion() {
   try {
-    await AsyncStorage.removeItem(USER_ALIAS_KEY);
+    await AsyncStorage.multiRemove([USER_ALIAS_KEY, ACTIVE_USER_ID_KEY]);
     const { error } = await supabase.auth.signOut();
     return { error };
   } catch (_err) {
     return { error: null };
   }
+}
+
+export async function obtenerUsuarioIdActual() {
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const sessionUserId = sessionData?.session?.user?.id;
+    if (sessionUserId) {
+      await AsyncStorage.setItem(ACTIVE_USER_ID_KEY, String(sessionUserId));
+      return String(sessionUserId);
+    }
+
+    const { data: userData } = await supabase.auth.getUser();
+    const userId = userData?.user?.id;
+    if (userId) {
+      await AsyncStorage.setItem(ACTIVE_USER_ID_KEY, String(userId));
+      return String(userId);
+    }
+  } catch (_err) {
+    // Ignorar y usar respaldo local
+  }
+
+  try {
+    const localId = await AsyncStorage.getItem(ACTIVE_USER_ID_KEY);
+    if (localId?.trim()) return localId.trim();
+  } catch (_err) {
+    // Ignorar error de almacenamiento
+  }
+
+  return "guest";
 }
 
 export async function obtenerNombreUsuario() {

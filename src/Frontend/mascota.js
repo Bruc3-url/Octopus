@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Animated,
+  AppState,
   PanResponder,
   Pressable,
   ScrollView,
@@ -139,6 +140,7 @@ export default function MascotaScreen() {
     requiredFeedings: 3,
     fish1: 0,
     fish3: 0,
+    vitality: 100,
   });
   const [showDialogue, setShowDialogue] = useState(false);
   const [dialogueText, setDialogueText] = useState({
@@ -158,31 +160,53 @@ export default function MascotaScreen() {
   const [auraScale] = useState(() => new Animated.Value(1));
   const [dialogueAnim] = useState(() => new Animated.Value(0));
   const [progressAnim] = useState(() => new Animated.Value(0));
+  const [vitalityAnim] = useState(() => new Animated.Value(100));
 
   useEffect(() => {
-    obtenerEstadoMascota().then((state) => {
-      if (state) setPetState(state);
-    });
+    const syncPetState = () => {
+      obtenerEstadoMascota().then((state) => {
+        if (state) setPetState(state);
+      });
+    };
+
+    syncPetState();
 
     const unsubscribe = subscribeMascota((nextState) => {
       setPetState(nextState);
     });
 
+    const interval = setInterval(syncPetState, 30000);
+    const appStateSub = AppState.addEventListener("change", (nextStatus) => {
+      if (nextStatus === "active") {
+        syncPetState();
+      }
+    });
+
     return () => {
       unsubscribe();
+      clearInterval(interval);
+      appStateSub.remove();
       if (dialogueTimerRef.current) clearTimeout(dialogueTimerRef.current);
     };
   }, []);
 
   useEffect(() => {
+    Animated.timing(vitalityAnim, {
+      toValue: petState.vitality,
+      duration: 450,
+      useNativeDriver: false,
+    }).start();
+  }, [petState.vitality, vitalityAnim]);
+
+  useEffect(() => {
     const pct =
       petState.requiredFeedings > 0
         ? Math.min(
-            100,
-            Math.round(
-              (petState.feedingsInLevel / petState.requiredFeedings) * 100,
-            ),
-          )
+          100,
+          Math.round(
+            (petState.feedingsInLevel / petState.requiredFeedings) * 100,
+          ),
+        )
         : 0;
     Animated.timing(progressAnim, {
       toValue: pct,
@@ -320,13 +344,13 @@ export default function MascotaScreen() {
     setDialogueText(
       result.leveledUp
         ? {
-            title: `¡Subiste a Nivel ${result.state.level}! 🎉`,
-            subtitle: "¡Octy está evolucionando contigo!",
-          }
+          title: `¡Subiste a Nivel ${result.state.level}! 🎉`,
+          subtitle: "¡Octy está evolucionando contigo!",
+        }
         : {
-            title: `¡Yum! +${result.value} ${result.value === 1 ? "alimentación" : "alimentaciones"} 🐙💖`,
-            subtitle: `Faltan ${result.state.requiredFeedings - result.state.feedingsInLevel} para el nivel ${result.state.level + 1}`,
-          },
+          title: `¡Yum! +${result.value} ${result.value === 1 ? "alimentación" : "alimentaciones"} 🐙💖`,
+          subtitle: `Faltan ${result.state.requiredFeedings - result.state.feedingsInLevel} para el nivel ${result.state.level + 1}`,
+        },
     );
 
     setShowDialogue(true);
@@ -492,36 +516,82 @@ export default function MascotaScreen() {
           </View>
         </View>
 
-        {/* ----------------- Tarjeta de Progreso de Nivel ----------------- */}
-        <View style={styles.vitalCard}>
-          <View style={styles.vitalHeader}>
-            <View style={styles.vitalTitleRow}>
-              <Text style={styles.vitalIcon}>⭐</Text>
-              <Text style={styles.vitalTitle}>
-                Progreso Nivel {petState.level}
-              </Text>
-            </View>
+        {/* ----------------- Tarjetas de Nivel y Vitalidad ----------------- */}
+        <View style={styles.statsRow}>
+          <View style={styles.vitalCard}>
+            <View style={styles.vitalHeader}>
+              <View style={styles.vitalTitleRow}>
+                <Text style={styles.vitalIcon}>⭐</Text>
+                <Text style={styles.vitalTitle} numberOfLines={1}>
+                  Nivel {petState.level}
+                </Text>
+              </View>
 
-            <View style={styles.vitalValueRow}>
               <Text style={[styles.energyText, styles.energyTextNormal]}>
                 {petState.feedingsInLevel}/{petState.requiredFeedings}
               </Text>
             </View>
+
+            <View style={styles.vitalTrack}>
+              <Animated.View
+                style={[
+                  styles.vitalFill,
+                  {
+                    width: progressAnim.interpolate({
+                      inputRange: [0, 100],
+                      outputRange: ["0%", "100%"],
+                    }),
+                  },
+                ]}
+              />
+            </View>
           </View>
 
-          {/* Barra de progreso animada */}
-          <View style={styles.vitalTrack}>
-            <Animated.View
-              style={[
-                styles.vitalFill,
-                {
-                  width: progressAnim.interpolate({
-                    inputRange: [0, 100],
-                    outputRange: ["0%", "100%"],
-                  }),
-                },
-              ]}
-            />
+          <View style={styles.vitalCard}>
+            <View style={styles.vitalHeader}>
+              <View style={styles.vitalTitleRow}>
+                <Text style={styles.vitalIcon}>⚡</Text>
+                <Text style={styles.vitalTitle} numberOfLines={1}>
+                  Ánimo
+                </Text>
+              </View>
+
+              <Text
+                style={[
+                  styles.energyText,
+                  {
+                    color:
+                      petState.vitality > 50
+                        ? COLORS.tertiary
+                        : petState.vitality >= 25
+                          ? COLORS.secondary
+                          : "#ba1a1a",
+                  },
+                ]}
+              >
+                {petState.vitality}%
+              </Text>
+            </View>
+
+            <View style={styles.vitalTrack}>
+              <Animated.View
+                style={[
+                  styles.vitalFill,
+                  {
+                    backgroundColor:
+                      petState.vitality > 50
+                        ? COLORS.tertiaryContainer
+                        : petState.vitality >= 25
+                          ? COLORS.secondaryContainer
+                          : "#ba1a1a",
+                    width: vitalityAnim.interpolate({
+                      inputRange: [0, 100],
+                      outputRange: ["0%", "100%"],
+                    }),
+                  },
+                ]}
+              />
+            </View>
           </View>
         </View>
 
@@ -759,11 +829,17 @@ const styles = StyleSheet.create({
   },
 
   /* Vital card */
-  vitalCard: {
+  statsRow: {
     width: "100%",
+    flexDirection: "row",
+    gap: 10,
+  },
+  vitalCard: {
+    flex: 1,
+    minWidth: 0,
     backgroundColor: COLORS.surfaceContainerLowest,
     borderRadius: 20,
-    padding: 16,
+    padding: 14,
     gap: 10,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 1 },

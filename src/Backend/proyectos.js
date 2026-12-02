@@ -1,8 +1,13 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { agregarAlimentoPorProyecto } from "./mascota";
+import { obtenerUsuarioIdActual } from "./registrar";
 
 const PROJECTS_STORAGE_KEY = "@octopus/projects_v2";
-const LEGACY_PROJECTS_STORAGE_KEY = "@octopus/projects_v1";
+
+async function getProjectsStorageKey() {
+  const userId = await obtenerUsuarioIdActual();
+  return `${PROJECTS_STORAGE_KEY}:${userId}`;
+}
 
 const DEFAULT_PROJECTS = [];
 
@@ -27,25 +32,17 @@ function notifyListeners(proyectos) {
 
 export async function obtenerProyectos() {
   try {
-    const json = await AsyncStorage.getItem(PROJECTS_STORAGE_KEY);
+    const key = await getProjectsStorageKey();
+    const json = await AsyncStorage.getItem(key);
     if (!json) {
-      const legacyJson = await AsyncStorage.getItem(LEGACY_PROJECTS_STORAGE_KEY);
-      if (legacyJson) {
-        const legacyParsed = JSON.parse(legacyJson);
-        if (Array.isArray(legacyParsed)) {
-          const filtered = legacyParsed.filter((p) => p.id !== "proj-1");
-          await AsyncStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(filtered));
-          return filtered;
-        }
-      }
-      await AsyncStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(DEFAULT_PROJECTS));
+      await AsyncStorage.setItem(key, JSON.stringify(DEFAULT_PROJECTS));
       return DEFAULT_PROJECTS;
     }
     const parsed = JSON.parse(json);
     if (Array.isArray(parsed)) {
       const filtered = parsed.filter((p) => p.id !== "proj-1");
       if (filtered.length !== parsed.length) {
-        await AsyncStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(filtered));
+        await AsyncStorage.setItem(key, JSON.stringify(filtered));
       }
       return filtered;
     }
@@ -57,6 +54,7 @@ export async function obtenerProyectos() {
 
 export async function guardarNuevoProyecto(proyecto) {
   try {
+    const key = await getProjectsStorageKey();
     const actual = await obtenerProyectos();
     const nuevo = {
       id: "proj-" + Date.now(),
@@ -73,7 +71,7 @@ export async function guardarNuevoProyecto(proyecto) {
       createdAt: Date.now(),
     };
     const listaActualizada = [nuevo, ...actual];
-    await AsyncStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(listaActualizada));
+    await AsyncStorage.setItem(key, JSON.stringify(listaActualizada));
     notifyListeners(listaActualizada);
     return nuevo;
   } catch (_e) {
@@ -83,6 +81,7 @@ export async function guardarNuevoProyecto(proyecto) {
 
 export async function toggleProyectoCompletado(projectId) {
   try {
+    const key = await getProjectsStorageKey();
     const actual = await obtenerProyectos();
     const target = actual.find((p) => p.id === projectId);
     const wasCompleted = Boolean(target?.completed);
@@ -90,10 +89,7 @@ export async function toggleProyectoCompletado(projectId) {
     const listaActualizada = actual.map((p) =>
       p.id === projectId ? { ...p, completed: !p.completed } : p,
     );
-    await AsyncStorage.setItem(
-      PROJECTS_STORAGE_KEY,
-      JSON.stringify(listaActualizada),
-    );
+    await AsyncStorage.setItem(key, JSON.stringify(listaActualizada));
     if (target && !wasCompleted) {
       await agregarAlimentoPorProyecto(1);
     }

@@ -696,18 +696,6 @@ export default function RegistroScreen({
   return (
     <SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
       <View style={styles.header}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Volver"
-          hitSlop={8}
-          onPress={handleBack}
-          style={({ pressed }) => [
-            styles.headerButton,
-            pressed && styles.headerButtonPressed,
-          ]}
-        >
-          <Icon name="chevronLeft" size={20} color={COLORS.onSurface} />
-        </Pressable>
         <Text style={styles.headerTitle} numberOfLines={1}>
           Sign Up
         </Text>

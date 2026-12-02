@@ -2,8 +2,14 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { agregarAlimentoPorTarea } from "./mascota";
 import { obtenerProyectos } from "./proyectos";
 import { registrarTareaCompletadaEnRacha } from "./racha";
+import { obtenerUsuarioIdActual } from "./registrar";
 
 const TASKS_STORAGE_KEY = "@octopus/tasks_v2";
+
+async function getTasksStorageKey() {
+  const userId = await obtenerUsuarioIdActual();
+  return `${TASKS_STORAGE_KEY}:${userId}`;
+}
 
 const DEFAULT_TASKS = [
   {
@@ -49,9 +55,10 @@ function notifyListeners(tasks) {
 
 export async function obtenerTareas() {
   try {
-    const json = await AsyncStorage.getItem(TASKS_STORAGE_KEY);
+    const key = await getTasksStorageKey();
+    const json = await AsyncStorage.getItem(key);
     if (!json) {
-      await AsyncStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(DEFAULT_TASKS));
+      await AsyncStorage.setItem(key, JSON.stringify(DEFAULT_TASKS));
       return DEFAULT_TASKS;
     }
     const parsed = JSON.parse(json);
@@ -63,6 +70,7 @@ export async function obtenerTareas() {
 
 export async function guardarNuevaTarea(tarea) {
   try {
+    const key = await getTasksStorageKey();
     const actual = await obtenerTareas();
     const nueva = {
       id: "task-" + Date.now(),
@@ -78,7 +86,7 @@ export async function guardarNuevaTarea(tarea) {
       createdAt: Date.now(),
     };
     const listaActualizada = [...actual, nueva];
-    await AsyncStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(listaActualizada));
+    await AsyncStorage.setItem(key, JSON.stringify(listaActualizada));
     notifyListeners(listaActualizada);
     return nueva;
   } catch (_e) {
@@ -136,7 +144,8 @@ export async function toggleTareaCompletada(taskId) {
     const listaActualizada = actual.map((t) =>
       t.id === taskId ? { ...t, completed: !t.completed } : t,
     );
-    await AsyncStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(listaActualizada));
+    const key = await getTasksStorageKey();
+    await AsyncStorage.setItem(key, JSON.stringify(listaActualizada));
     if (target && !wasCompleted) {
       await registrarTareaCompletadaEnRacha();
       await agregarAlimentoPorTarea(1);

@@ -4,6 +4,7 @@ export {
   iniciarSesion,
   obtenerNombreUsuario,
   obtenerSesion,
+  obtenerUsuarioIdActual,
   registrarUsuario,
 } from "./registrar";
 export {

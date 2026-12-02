@@ -1,6 +1,12 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { obtenerUsuarioIdActual } from "./registrar";
 
 const STREAK_STORAGE_KEY = "@octopus/streak_v2";
+
+async function getStreakStorageKey() {
+  const userId = await obtenerUsuarioIdActual();
+  return `${STREAK_STORAGE_KEY}:${userId}`;
+}
 
 let listeners = [];
 
@@ -45,7 +51,8 @@ function notifyListeners(streak) {
 
 export async function obtenerRacha() {
   try {
-    const json = await AsyncStorage.getItem(STREAK_STORAGE_KEY);
+    const key = await getStreakStorageKey();
+    const json = await AsyncStorage.getItem(key);
     if (!json) {
       return formatStreakResult({ count: 0, lastCompletedDate: null });
     }
@@ -57,7 +64,7 @@ export async function obtenerRacha() {
 
     if (last && last !== today && last !== yesterday && parsed.count > 0) {
       const reset = { count: 0, lastCompletedDate: null };
-      await AsyncStorage.setItem(STREAK_STORAGE_KEY, JSON.stringify(reset));
+      await AsyncStorage.setItem(key, JSON.stringify(reset));
       return formatStreakResult(reset);
     }
 
@@ -72,6 +79,7 @@ export async function obtenerRacha() {
 
 export async function registrarTareaCompletadaEnRacha() {
   try {
+    const key = await getStreakStorageKey();
     const current = await obtenerRacha();
     const today = getLocalDateKey();
 
@@ -88,7 +96,7 @@ export async function registrarTareaCompletadaEnRacha() {
       lastCompletedDate: today,
     };
 
-    await AsyncStorage.setItem(STREAK_STORAGE_KEY, JSON.stringify(updatedRaw));
+    await AsyncStorage.setItem(key, JSON.stringify(updatedRaw));
     const formatted = formatStreakResult(updatedRaw);
     notifyListeners(formatted);
     return formatted;
