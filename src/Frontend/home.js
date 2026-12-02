@@ -13,8 +13,10 @@ import {
   escucharCambiosDeSesion,
   obtenerNombreUsuario,
   obtenerRacha,
+  obtenerEstadoMascota,
   obtenerTareas,
   subscribeRacha,
+  subscribeMascota,
   subscribeTasks,
   toggleTareaCompletada,
   verificarTareaCompletable,
@@ -45,15 +47,26 @@ const COLORS = {
   error: "#ba1a1a",
 };
 
-const WEEK_DAYS = [
-  { label: "L", day: 22 },
-  { label: "M", day: 23 },
-  { label: "M", day: 24, today: true },
-  { label: "J", day: 25 },
-  { label: "V", day: 26 },
-  { label: "S", day: 27 },
-  { label: "D", day: 28 },
-];
+const WEEKDAY_LABELS = ["L", "M", "M", "J", "V", "S", "D"];
+
+function getLocalDateKey(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function getWeekDays(date) {
+  const monday = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const daysSinceMonday = (monday.getDay() + 6) % 7;
+  monday.setDate(monday.getDate() - daysSinceMonday);
+
+  return WEEKDAY_LABELS.map((label, index) => {
+    const day = new Date(monday);
+    day.setDate(monday.getDate() + index);
+    return { label, date: day, key: getLocalDateKey(day) };
+  });
+}
 
 const STREAK_TIERS = [
   {
@@ -369,12 +382,67 @@ export default function HomeScreen() {
   ]);
 
   const [filter, setFilter] = useState("pendientes");
-  const [selectedDay, setSelectedDay] = useState(24);
+  const [currentDate, setCurrentDate] = useState(() => new Date());
+  const [selectedDay, setSelectedDay] = useState(() =>
+    getLocalDateKey(currentDate),
+  );
   const [userName, setUserName] = useState("Usuario");
   const [streak, setStreak] = useState({ count: 0, completedToday: false });
+  const [petState, setPetState] = useState({
+    level: 1,
+    feedingsInLevel: 0,
+    requiredFeedings: 3,
+    vitality: 100,
+  });
   const [removingIds, setRemovingIds] = useState([]);
   const [hiddenInTodas, setHiddenInTodas] = useState([]);
   const petScale = useState(new Animated.Value(1))[0];
+  const weekDays = getWeekDays(currentDate);
+  const petLevelProgress =
+    petState.requiredFeedings > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (petState.feedingsInLevel / petState.requiredFeedings) * 100,
+          ),
+        )
+      : 0;
+
+  useEffect(() => {
+    const nextMidnight = new Date(
+      currentDate.getFullYear(),
+      currentDate.getMonth(),
+      currentDate.getDate() + 1,
+    );
+    const timeout = setTimeout(() => {
+      const today = new Date();
+      setCurrentDate(today);
+      setSelectedDay(getLocalDateKey(today));
+    }, Math.max(0, nextMidnight.getTime() - Date.now()));
+
+    return () => clearTimeout(timeout);
+  }, [currentDate]);
+
+  useEffect(() => {
+    const syncPetState = () => {
+      obtenerEstadoMascota().then((state) => {
+        if (state) setPetState(state);
+      });
+    };
+
+    syncPetState();
+
+    const unsubscribe = subscribeMascota((nextState) => {
+      setPetState(nextState);
+    });
+
+    const interval = setInterval(syncPetState, 30000);
+
+    return () => {
+      unsubscribe();
+      clearInterval(interval);
+    };
+  }, []);
 
   useEffect(() => {
     obtenerNombreUsuario().then((name) => {
@@ -577,10 +645,20 @@ export default function HomeScreen() {
               <View style={[styles.vitalsRow, { gap: isSmall ? 8 : 12 }]}>
                 <View style={styles.vitalColumn}>
                   <View style={styles.vitalHeader}>
-                    <Text style={styles.vitalLabel}>Energía</Text>
+                    <Text style={styles.vitalLabel}>
+                      Nivel{" "}
+                      <Text style={styles.vitalValuePrimary}>
+                        {petState.level}
+                      </Text>
+                    </Text>
                   </View>
                   <View style={styles.vitalTrack}>
-                    <View style={[styles.vitalFillPrimary, { width: "85%" }]} />
+                    <View
+                      style={[
+                        styles.vitalFillPrimary,
+                        { width: `${petLevelProgress}%` },
+                      ]}
+                    />
                   </View>
                 </View>
 
@@ -589,7 +667,12 @@ export default function HomeScreen() {
                     <Text style={styles.vitalLabel}>Ánimo</Text>
                   </View>
                   <View style={styles.vitalTrack}>
-                    <View style={[styles.vitalFillTertiary, { width: "90%" }]} />
+                    <View
+                      style={[
+                        styles.vitalFillTertiary,
+                        { width: `${petState.vitality}%` },
+                      ]}
+                    />
                   </View>
                 </View>
               </View>
@@ -601,12 +684,12 @@ export default function HomeScreen() {
         <View style={styles.quickActionBar}>
           {/* Tira horizontal de días adaptable (flex: 1 en cada día) */}
           <View style={styles.weekStrip}>
-            {WEEK_DAYS.map((item) => {
-              const isSelected = selectedDay === item.day;
+            {weekDays.map((item) => {
+              const isSelected = selectedDay === item.key;
               return (
                 <Pressable
-                  key={item.day}
-                  onPress={() => setSelectedDay(item.day)}
+                  key={item.key}
+                  onPress={() => setSelectedDay(item.key)}
                   style={[
                     styles.dayPill,
                     isSelected && styles.dayPillSelected,
@@ -626,7 +709,7 @@ export default function HomeScreen() {
                       isSelected && styles.dayPillTextSelected,
                     ]}
                   >
-                    {item.day}
+                    {item.date.getDate()}
                   </Text>
                 </Pressable>
               );

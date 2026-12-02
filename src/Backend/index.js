@@ -19,6 +19,7 @@ export {
   obtenerProyectos,
   subscribeProyectos,
   toggleProyectoCompletado,
+  toggleSubtareaProyecto,
 } from "./proyectos";
 export {
   agregarAlimentoPorProyecto,

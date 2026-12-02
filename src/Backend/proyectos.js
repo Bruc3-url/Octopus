@@ -100,3 +100,37 @@ export async function toggleProyectoCompletado(projectId) {
   }
 }
 
+export async function toggleSubtareaProyecto(projectId, subtaskId) {
+  const actual = await obtenerProyectos();
+  const proyecto = actual.find((item) => item.id === projectId);
+
+  if (!proyecto) {
+    throw new Error("No se encontró el proyecto seleccionado.");
+  }
+
+  if (!Array.isArray(proyecto.subtasks)) {
+    throw new Error("El proyecto no tiene una checklist válida.");
+  }
+
+  if (!proyecto.subtasks.some((subtask) => subtask.id === subtaskId)) {
+    throw new Error("No se encontró la subtarea seleccionada.");
+  }
+
+  const listaActualizada = actual.map((item) =>
+    item.id === projectId
+      ? {
+          ...item,
+          subtasks: item.subtasks.map((subtask) =>
+            subtask.id === subtaskId
+              ? { ...subtask, completed: !subtask.completed }
+              : subtask,
+          ),
+        }
+      : item,
+  );
+  const key = await getProjectsStorageKey();
+  await AsyncStorage.setItem(key, JSON.stringify(listaActualizada));
+  notifyListeners(listaActualizada);
+  return listaActualizada;
+}
+

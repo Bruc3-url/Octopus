@@ -177,21 +177,15 @@ export default function NuevaTareaScreen() {
             <View style={styles.motivationContent}>
               <View style={styles.motivationIconContainer}>
                 <Text style={styles.waterDropIcon}>💧</Text>
-                <View style={styles.energyBadge}>
-                  <Text style={styles.energyBadgeIcon}>⚡</Text>
-                </View>
               </View>
 
               <View style={styles.motivationTextContainer}>
                 <View style={styles.motivationTitleRow}>
                   <Text style={styles.motivationTitle}>Impulso de Octy</Text>
-                  <View style={styles.streakTag}>
-                    <Text style={styles.streakTagText}>🔥 Racha 5d</Text>
-                  </View>
                 </View>
                 <Text style={styles.motivationDesc} numberOfLines={2}>
                   Al completar recibirás{" "}
-                  <Text style={styles.motivationHighlight}>+15 Energía</Text> y
+                  <Text style={styles.motivationHighlight}>+1 Alimentación</Text> y
                   mantendrás vivo el hábito.
                 </Text>
               </View>
@@ -540,12 +534,6 @@ export default function NuevaTareaScreen() {
 
             <View style={styles.validationCallout}>
               <View style={styles.validationCalloutHeader}>
-                <Text style={styles.calloutDropIcon}>💧</Text>
-                <Text style={styles.calloutText}>
-                  Octy te acompañará en una sesión inmersiva de concentración
-                  (sincronizada con la duración de {duration}). Al finalizar, la
-                  tarea se verificará automáticamente.
-                </Text>
               </View>
 
               <View style={styles.strictModeRow}>
@@ -645,13 +633,8 @@ export default function NuevaTareaScreen() {
               </View>
               <View>
                 <Text style={styles.rewardLabel}>Recompensa Estimada</Text>
-                <Text style={styles.rewardValue}>+15 Pts de Racha</Text>
+                <Text style={styles.rewardValue}>+15 % de ánimo</Text>
               </View>
-            </View>
-
-            <View style={styles.rewardVitalityBadge}>
-              <Text style={styles.rewardDropIcon}>💧</Text>
-              <Text style={styles.rewardVitalityText}>+10% Vitalidad</Text>
             </View>
           </View>
 

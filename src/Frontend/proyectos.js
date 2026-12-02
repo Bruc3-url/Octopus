@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +12,7 @@ import {
   obtenerProyectos,
   subscribeProyectos,
   toggleProyectoCompletado,
+  toggleSubtareaProyecto,
 } from "../Backend";
 import FloatingSpeedDial from "./FloatingSpeedDial";
 
@@ -51,6 +53,17 @@ export default function ProyectosScreen() {
 
     return unsubscribe;
   }, []);
+
+  const handleToggleSubtask = async (projectId, subtaskId) => {
+    try {
+      await toggleSubtareaProyecto(projectId, subtaskId);
+    } catch (error) {
+      Alert.alert(
+        "No se pudo actualizar la checklist",
+        error instanceof Error ? error.message : "Inténtalo de nuevo.",
+      );
+    }
+  };
 
   return (
     <View style={styles.screen}>
@@ -173,6 +186,43 @@ export default function ProyectosScreen() {
                       />
                     </View>
                   </View>
+                  {subtaskCount > 0 ? (
+                    <View style={styles.subtasksList}>
+                      {proj.subtasks.map((subtask) => (
+                        <Pressable
+                          key={subtask.id}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{
+                            checked: Boolean(subtask.completed),
+                          }}
+                          accessibilityLabel={`Subtarea: ${subtask.title}`}
+                          onPress={() =>
+                            handleToggleSubtask(proj.id, subtask.id)
+                          }
+                          style={styles.subtaskRow}
+                        >
+                          <View
+                            style={[
+                              styles.subtaskCheckbox,
+                              subtask.completed && styles.subtaskCheckboxActive,
+                            ]}
+                          >
+                            {subtask.completed ? (
+                              <Text style={styles.subtaskCheckboxMark}>✓</Text>
+                            ) : null}
+                          </View>
+                          <Text
+                            style={[
+                              styles.subtaskTitle,
+                              subtask.completed && styles.subtaskTitleCompleted,
+                            ]}
+                          >
+                            {subtask.title}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  ) : null}
                 </View>
               );
             })
@@ -477,6 +527,48 @@ const styles = StyleSheet.create({
   progressBarFill: {
     height: "100%",
     borderRadius: 3,
+  },
+  subtasksList: {
+    borderTopWidth: 1,
+    borderTopColor: COLORS.surfaceContainer,
+    paddingTop: 4,
+  },
+  subtaskRow: {
+    minHeight: 40,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: 6,
+  },
+  subtaskCheckbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: COLORS.outlineVariant,
+    backgroundColor: COLORS.surfaceContainerLowest,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  subtaskCheckboxActive: {
+    backgroundColor: COLORS.tertiaryContainer,
+    borderColor: COLORS.tertiaryContainer,
+  },
+  subtaskCheckboxMark: {
+    color: COLORS.onPrimary,
+    fontSize: 13,
+    fontWeight: "800",
+    lineHeight: 16,
+  },
+  subtaskTitle: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.onSurface,
+  },
+  subtaskTitleCompleted: {
+    color: COLORS.outline,
+    textDecorationLine: "line-through",
   },
 
   /* Barra inferior fija */

@@ -56,6 +56,24 @@ const PALETTE = [
 ];
 
 const EMOJIS = ["🚀", "💡", "📚", "🎨", "🌿", "⚡", "🌊", "🎯"];
+const CALENDAR_WEEKDAYS = ["L", "M", "X", "J", "V", "S", "D"];
+
+function getLocalDate(date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+function getLocalDateKey(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function getNextDay(date) {
+  const nextDay = getLocalDate(date);
+  nextDay.setDate(nextDay.getDate() + 1);
+  return nextDay;
+}
 
 export default function NuevoProyectoScreen() {
   const { width } = useWindowDimensions();
@@ -69,6 +87,12 @@ export default function NuevoProyectoScreen() {
   const [selectedColor, setSelectedColor] = useState(PALETTE[0]);
   const [projectType, setProjectType] = useState("continuous"); // "deadline" | "continuous"
   const [cadence, setCadence] = useState("Semanal");
+  const [startDate, setStartDate] = useState(() => getNextDay(new Date()));
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const today = new Date();
+    return new Date(today.getFullYear(), today.getMonth(), 1);
+  });
+  const [showStartDatePicker, setShowStartDatePicker] = useState(false);
 
   // Subtareas (inician vacías por requerimiento explícito del usuario)
   const [subtasks, setSubtasks] = useState([]);
@@ -88,6 +112,30 @@ export default function NuevoProyectoScreen() {
   const [showToast, setShowToast] = useState(false);
   const [toastAnim] = useState(() => new Animated.Value(0));
   const [isSaving, setIsSaving] = useState(false);
+  const today = getLocalDate(new Date());
+  const todayKey = getLocalDateKey(today);
+  const firstWeekday = (calendarMonth.getDay() + 6) % 7;
+  const daysInCalendarMonth = new Date(
+    calendarMonth.getFullYear(),
+    calendarMonth.getMonth() + 1,
+    0,
+  ).getDate();
+  const calendarDays = Array.from(
+    { length: firstWeekday + daysInCalendarMonth },
+    (_, index) => {
+      if (index < firstWeekday) return null;
+      const date = new Date(
+        calendarMonth.getFullYear(),
+        calendarMonth.getMonth(),
+        index - firstWeekday + 1,
+      );
+      return { date, key: getLocalDateKey(date) };
+    },
+  );
+  const isPreviousMonthDisabled =
+    calendarMonth.getFullYear() < today.getFullYear() ||
+    (calendarMonth.getFullYear() === today.getFullYear() &&
+      calendarMonth.getMonth() <= today.getMonth());
 
   const toggleAccordion = (cardKey) => {
     setExpandedCards((prev) => ({
@@ -119,6 +167,17 @@ export default function NuevoProyectoScreen() {
     setSubtasks((prev) => prev.filter((s) => s.id !== id));
   };
 
+  const openStartDatePicker = () => {
+    const currentDate = getLocalDate(new Date());
+    setCalendarMonth(
+      new Date(currentDate.getFullYear(), currentDate.getMonth(), 1),
+    );
+    setStartDate((selectedDate) =>
+      selectedDate > currentDate ? selectedDate : getNextDay(currentDate),
+    );
+    setShowStartDatePicker(true);
+  };
+
   // Guardar proyecto
   const handleSaveProject = async () => {
     if (name.trim() === "") {
@@ -127,6 +186,10 @@ export default function NuevoProyectoScreen() {
     }
 
     setIsSaving(true);
+    const currentDate = getLocalDate(new Date());
+    const projectStartDate =
+      startDate > currentDate ? startDate : getNextDay(currentDate);
+    setStartDate(projectStartDate);
     await guardarNuevoProyecto({
       name,
       vision,
@@ -134,7 +197,7 @@ export default function NuevoProyectoScreen() {
       color: selectedColor.color,
       colorName: selectedColor.name,
       type: projectType,
-      startDate: "Hoy, 24 Oct",
+      startDate: getLocalDateKey(projectStartDate),
       targetDate: projectType === "deadline" ? "En 30 días" : "Flexible",
       cadence,
       subtasks: subtasks.filter((s) => s.title.trim() !== ""),
@@ -371,10 +434,21 @@ export default function NuevoProyectoScreen() {
                 <View style={styles.datesGrid}>
                   <View style={styles.dateField}>
                     <Text style={styles.fieldSublabel}>Fecha Inicio</Text>
-                    <View style={styles.dateBox}>
-                      <Text style={styles.dateBoxText}>Hoy, 24 Oct</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Seleccionar fecha de inicio"
+                      onPress={openStartDatePicker}
+                      style={styles.dateBox}
+                    >
+                      <Text style={styles.dateBoxText}>
+                        {startDate.toLocaleDateString("es", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                      </Text>
                       <Text style={styles.dateBoxIcon}>📅</Text>
-                    </View>
+                    </Pressable>
                   </View>
 
                   <View style={styles.dateField}>
@@ -531,7 +605,7 @@ export default function NuevoProyectoScreen() {
                     Impacto en Octy & Recompensas
                   </Text>
                   <Text style={styles.cardSubtitle} numberOfLines={1}>
-                    Evolución de Hábitat · Arrecife Nivel 1
+                    Evolución de Hábitat
                   </Text>
                 </View>
               </View>
@@ -555,8 +629,8 @@ export default function NuevoProyectoScreen() {
                     </View>
                   </View>
                   <Text style={styles.ecosystemDesc}>
-                    Al finalizar cada hito, florecerán ramas de coral brillante
-                    en la bahía de Octy, iluminando su refugio nocturno.
+                    Al finalizar cada subtarea, florecerán ramas de coral 
+                    en la bahía de Octy.
                   </Text>
 
                   <View style={styles.reefProgressContainer}>
@@ -572,11 +646,7 @@ export default function NuevoProyectoScreen() {
                   </View>
                 </View>
 
-                <View style={styles.xpCard}>
-                  <Text style={styles.xpIcon}>🧠</Text>
-                  <Text style={styles.xpLabel}>Foco por sesión asociada</Text>
-                  <Text style={styles.xpValue}>+5 XP extra</Text>
-                </View>
+              
               </View>
             )}
           </View>
@@ -594,8 +664,8 @@ export default function NuevoProyectoScreen() {
               </View>
             </View>
             <View style={styles.summaryRewardRight}>
-              <Text style={styles.pointsText}>+30 Puntos</Text>
-              <Text style={styles.vitalityText}>+15% Vitalidad</Text>
+              <Text style={styles.pointsText}>+3 Alimentación</Text>
+              <Text style={styles.vitalityText}>+20% ánimo</Text>
             </View>
           </View>
 
@@ -686,6 +756,152 @@ export default function NuevoProyectoScreen() {
             >
               <Text style={styles.modalOkBtnText}>¡Entendido!</Text>
             </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={showStartDatePicker}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowStartDatePicker(false)}
+      >
+        <View style={styles.calendarModalOverlay}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Cerrar calendario"
+            onPress={() => setShowStartDatePicker(false)}
+            style={styles.calendarBackdrop}
+          />
+          <View
+            style={[
+              styles.calendarModalCard,
+              { paddingBottom: Math.max(insets.bottom, 20) },
+            ]}
+          >
+            <View style={styles.calendarModalHandle} />
+            <View style={styles.calendarModalHeader}>
+              <View style={styles.calendarTitleContainer}>
+                <Text style={styles.calendarModalTitle}>Fecha de inicio</Text>
+                <Text style={styles.calendarModalSubtitle}>
+                  Selecciona un día posterior a hoy
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Cerrar calendario"
+                onPress={() => setShowStartDatePicker(false)}
+                style={styles.calendarCloseButton}
+              >
+                <Text style={styles.calendarCloseText}>✕</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.calendarMonthNavigation}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Mes anterior"
+                accessibilityState={{ disabled: isPreviousMonthDisabled }}
+                disabled={isPreviousMonthDisabled}
+                onPress={() =>
+                  setCalendarMonth(
+                    (month) =>
+                      new Date(month.getFullYear(), month.getMonth() - 1, 1),
+                  )
+                }
+                style={[
+                  styles.calendarNavigationButton,
+                  isPreviousMonthDisabled && styles.calendarNavigationDisabled,
+                ]}
+              >
+                <Text style={styles.calendarNavigationText}>‹</Text>
+              </Pressable>
+              <Text style={styles.calendarMonthTitle}>
+                {calendarMonth.toLocaleDateString("es", {
+                  month: "long",
+                  year: "numeric",
+                })}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Mes siguiente"
+                onPress={() =>
+                  setCalendarMonth(
+                    (month) =>
+                      new Date(month.getFullYear(), month.getMonth() + 1, 1),
+                  )
+                }
+                style={styles.calendarNavigationButton}
+              >
+                <Text style={styles.calendarNavigationText}>›</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.calendarWeekHeader}>
+              {CALENDAR_WEEKDAYS.map((weekday, index) => (
+                <View key={`${weekday}-${index}`} style={styles.calendarDayCell}>
+                  <Text style={styles.calendarWeekdayText}>{weekday}</Text>
+                </View>
+              ))}
+            </View>
+
+            <View style={styles.calendarGrid}>
+              {calendarDays.map((day, index) => {
+                if (!day) {
+                  return (
+                    <View
+                      key={`empty-${index}`}
+                      style={styles.calendarDayCell}
+                    />
+                  );
+                }
+
+                const isDisabled = day.key <= todayKey;
+                const isSelected =
+                  day.key === getLocalDateKey(startDate) && !isDisabled;
+
+                return (
+                  <Pressable
+                    key={day.key}
+                    accessibilityRole="button"
+                    accessibilityLabel={day.date.toLocaleDateString("es", {
+                      day: "numeric",
+                      month: "long",
+                      year: "numeric",
+                    })}
+                    accessibilityState={{
+                      disabled: isDisabled,
+                      selected: isSelected,
+                    }}
+                    disabled={isDisabled}
+                    onPress={() => {
+                      const currentDate = getLocalDate(new Date());
+                      if (day.key <= getLocalDateKey(currentDate)) return;
+                      setStartDate(day.date);
+                      setShowStartDatePicker(false);
+                    }}
+                    style={styles.calendarDayCell}
+                  >
+                    <View
+                      style={[
+                        styles.calendarDayButton,
+                        isSelected && styles.calendarDaySelected,
+                        isDisabled && styles.calendarDayDisabled,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.calendarDayText,
+                          isSelected && styles.calendarDayTextSelected,
+                        ]}
+                      >
+                        {day.date.getDate()}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
           </View>
         </View>
       </Modal>
@@ -1118,6 +1334,133 @@ const styles = StyleSheet.create({
   },
   dateBoxIcon: {
     fontSize: 14,
+  },
+  calendarModalOverlay: {
+    flex: 1,
+    justifyContent: "flex-end",
+    backgroundColor: "rgba(40, 48, 68, 0.4)",
+  },
+  calendarBackdrop: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  calendarModalCard: {
+    width: "100%",
+    maxWidth: 520,
+    alignSelf: "center",
+    backgroundColor: COLORS.surfaceContainerLowest,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    gap: 14,
+  },
+  calendarModalHandle: {
+    width: 44,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: COLORS.outlineVariant,
+    alignSelf: "center",
+  },
+  calendarModalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  calendarTitleContainer: {
+    flex: 1,
+  },
+  calendarModalTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: COLORS.onSurface,
+  },
+  calendarModalSubtitle: {
+    fontSize: 12,
+    color: COLORS.onSurfaceVariant,
+    marginTop: 2,
+  },
+  calendarCloseButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: COLORS.surfaceContainerLow,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  calendarCloseText: {
+    fontSize: 14,
+    color: COLORS.onSurfaceVariant,
+  },
+  calendarMonthNavigation: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  calendarNavigationButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.surfaceContainerLow,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  calendarNavigationDisabled: {
+    opacity: 0.35,
+  },
+  calendarNavigationText: {
+    fontSize: 26,
+    lineHeight: 30,
+    color: COLORS.primary,
+  },
+  calendarMonthTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: COLORS.onSurface,
+    textTransform: "capitalize",
+  },
+  calendarWeekHeader: {
+    flexDirection: "row",
+  },
+  calendarGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+  },
+  calendarDayCell: {
+    width: "14.2857%",
+    height: 42,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  calendarWeekdayText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.outline,
+  },
+  calendarDayButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  calendarDaySelected: {
+    backgroundColor: COLORS.primary,
+  },
+  calendarDayDisabled: {
+    opacity: 0.32,
+  },
+  calendarDayText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.onSurface,
+  },
+  calendarDayTextSelected: {
+    color: COLORS.onPrimary,
   },
   cadenceRow: {
     flexDirection: "row",
