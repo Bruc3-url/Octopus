@@ -9,6 +9,7 @@ async function getMascotaStorageKey() {
 }
 const VITALITY_INTERVAL_MS = 15 * 60 * 1000;
 const VITALITY_DECAY_STEP = 5;
+const TASK_COMPLETION_VITALITY_BOOST = 5;
 
 const DEFAULT_STATE = {
   level: 1,
@@ -139,8 +140,11 @@ export async function agregarAlimentoPorTarea(cantidad = 1) {
       feedingsInLevel: current.feedingsInLevel,
       fish1: current.fish1 + cantidad,
       fish3: current.fish3,
-      vitality: current.vitality,
-      vitalityUpdatedAt: current.vitalityUpdatedAt,
+      vitality: Math.min(
+        100,
+        current.vitality + TASK_COMPLETION_VITALITY_BOOST * cantidad,
+      ),
+      vitalityUpdatedAt: Date.now(),
     });
   } catch (_e) {
     return null;

@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, StyleSheet } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { obtenerSesion } from "../Backend";
 import { OnboardingScreen } from "../Frontend/onboarding";
 
 const ONBOARDING_COMPLETED_KEY = "@octopus/onboarding-completed";
@@ -17,6 +18,14 @@ export default function IndexScreen() {
 
     const loadOnboardingState = async () => {
       try {
+        const { data } = await obtenerSesion();
+        if (!isMounted) return;
+
+        if (data?.session) {
+          router.replace("/home");
+          return;
+        }
+
         const completed = await AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY);
         if (!isMounted) return;
 

@@ -5,6 +5,19 @@ import { registrarTareaCompletadaEnRacha } from "./racha";
 import { obtenerUsuarioIdActual } from "./registrar";
 
 const TASKS_STORAGE_KEY = "@octopus/tasks_v2";
+const TUTORIAL_TASK_IDS = new Set(["1", "2"]);
+const TUTORIAL_TASK_TITLES = new Set([
+  "Agendar una tarea",
+  "Agendar un proyecto",
+]);
+
+function isTutorialTask(task) {
+  return (
+    task?.tutorial === true ||
+    TUTORIAL_TASK_IDS.has(String(task?.id)) ||
+    TUTORIAL_TASK_TITLES.has(task?.title)
+  );
+}
 
 async function getTasksStorageKey() {
   const userId = await obtenerUsuarioIdActual();
@@ -16,7 +29,10 @@ const DEFAULT_TASKS = [
     id: "1",
     title: "Agendar una tarea",
     desc: "",
-    time: "09:00 AM",
+    time: null,
+    date: null,
+    recurrence: "daily",
+    tutorial: true,
     category: "Personal",
     priority: "Alta",
     completed: false,
@@ -26,7 +42,10 @@ const DEFAULT_TASKS = [
     id: "2",
     title: "Agendar un proyecto",
     desc: "",
-    time: "11:30 AM",
+    time: null,
+    date: null,
+    recurrence: "daily",
+    tutorial: true,
     category: "Profesional",
     priority: "Media",
     completed: false,
@@ -62,7 +81,43 @@ export async function obtenerTareas() {
       return DEFAULT_TASKS;
     }
     const parsed = JSON.parse(json);
-    return Array.isArray(parsed) ? parsed : DEFAULT_TASKS;
+    if (!Array.isArray(parsed)) return DEFAULT_TASKS;
+
+    let needsMigration = false;
+    const tasks = parsed.map((task) => {
+      if (!isTutorialTask(task)) return task;
+
+      const completed = task.completed === true || task.completed === "true";
+      const completedAt = completed
+        ? task.completedAt ?? task.createdAt ?? null
+        : null;
+      if (
+        task.tutorial !== true ||
+        task.recurrence !== "daily" ||
+        task.time != null ||
+        task.date != null ||
+        task.completed !== completed ||
+        task.completedAt !== completedAt
+      ) {
+        needsMigration = true;
+      }
+
+      return {
+        ...task,
+        time: null,
+        date: null,
+        recurrence: "daily",
+        tutorial: true,
+        completed,
+        completedAt,
+      };
+    });
+
+    if (needsMigration) {
+      await AsyncStorage.setItem(key, JSON.stringify(tasks));
+    }
+
+    return tasks;
   } catch (_e) {
     return DEFAULT_TASKS;
   }
@@ -142,7 +197,15 @@ export async function toggleTareaCompletada(taskId) {
     const wasCompleted = Boolean(target?.completed);
 
     const listaActualizada = actual.map((t) =>
-      t.id === taskId ? { ...t, completed: !t.completed } : t,
+      t.id === taskId
+        ? {
+            ...t,
+            completed: !t.completed,
+            ...(t.recurrence === "daily"
+              ? { completedAt: t.completed ? null : Date.now() }
+              : {}),
+          }
+        : t,
     );
     const key = await getTasksStorageKey();
     await AsyncStorage.setItem(key, JSON.stringify(listaActualizada));

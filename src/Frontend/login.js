@@ -159,13 +159,6 @@ export default function LoginScreen() {
                 <Text style={styles.submitLabel}>Iniciar sesión</Text>
               )}
             </Pressable>
-
-            <View style={styles.demoCard}>
-              <Text style={styles.demoTitle}>Datos precargados para prueba rápida</Text>
-              <Text style={styles.demoText}>
-                demo@octopus.com  ·  123456
-              </Text>
-            </View>
           </View>
 
           <View style={styles.footer}>

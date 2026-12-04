@@ -11,12 +11,12 @@ import {
 } from "react-native";
 import {
   escucharCambiosDeSesion,
+  obtenerEstadoMascota,
   obtenerNombreUsuario,
   obtenerRacha,
-  obtenerEstadoMascota,
   obtenerTareas,
-  subscribeRacha,
   subscribeMascota,
+  subscribeRacha,
   subscribeTasks,
   toggleTareaCompletada,
   verificarTareaCompletable,
@@ -48,12 +48,60 @@ const COLORS = {
 };
 
 const WEEKDAY_LABELS = ["L", "M", "M", "J", "V", "S", "D"];
+const TUTORIAL_TASK_IDS = new Set(["1", "2"]);
+const TUTORIAL_TASK_TITLES = new Set([
+  "Agendar una tarea",
+  "Agendar un proyecto",
+]);
+
+function isTutorialTask(task) {
+  return (
+    task.tutorial === true ||
+    TUTORIAL_TASK_IDS.has(String(task.id)) ||
+    TUTORIAL_TASK_TITLES.has(task.title)
+  );
+}
+
+function isTaskCompleted(task) {
+  return task.completed === true || task.completed === "true";
+}
 
 function getLocalDateKey(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function getTaskDateKey(task) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(task.date || "")) {
+    return task.date;
+  }
+
+  const createdAt = new Date(task.createdAt);
+  const scheduledDate = Number.isNaN(createdAt.getTime())
+    ? new Date()
+    : createdAt;
+
+  if (task.date === "Mañana") {
+    scheduledDate.setDate(scheduledDate.getDate() + 1);
+  }
+
+  return getLocalDateKey(scheduledDate);
+}
+
+function isTaskScheduledForDay(task, dayKey) {
+  if (!isTutorialTask(task)) {
+    return getTaskDateKey(task) === dayKey;
+  }
+
+  if (!isTaskCompleted(task)) return true;
+
+  const completedAt = new Date(task.completedAt ?? task.createdAt);
+  const completionDate = Number.isNaN(completedAt.getTime())
+    ? new Date()
+    : completedAt;
+  return getLocalDateKey(completionDate) === dayKey;
 }
 
 function getWeekDays(date) {
@@ -272,7 +320,8 @@ function TaskCard({ task, isRemoving, onToggle }) {
     }
   }, [isRemoving, opacity, scale]);
 
-  const isChecked = task.completed || isRemoving;
+  const isChecked = isTaskCompleted(task) || isRemoving;
+  const showTaskTime = !isTutorialTask(task) && Boolean(task.time);
 
   return (
     <Animated.View
@@ -302,7 +351,9 @@ function TaskCard({ task, isRemoving, onToggle }) {
           >
             {task.title}
           </Text>
-          <Text style={styles.taskTime}>{task.time}</Text>
+          {showTaskTime ? (
+            <Text style={styles.taskTime}>{task.time}</Text>
+          ) : null}
         </View>
 
         <View style={styles.taskMetaRow}>
@@ -339,7 +390,13 @@ function TaskCard({ task, isRemoving, onToggle }) {
             onPress={() =>
               Alert.alert(
                 task.title,
-                `Categoría: ${task.category}\nPrioridad: ${task.priority}\nHorario: ${task.time}`,
+                [
+                  `Categoría: ${task.category}`,
+                  `Prioridad: ${task.priority}`,
+                  showTaskTime ? `Horario: ${task.time}` : null,
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
                 [{ text: "Cerrar" }],
               )
             }
@@ -366,18 +423,20 @@ export default function HomeScreen() {
     {
       id: "1",
       title: "Agendar una tarea",
-      time: "09:00 AM",
       category: "Personal",
       priority: "Alta",
       completed: false,
+      recurrence: "daily",
+      tutorial: true,
     },
     {
       id: "2",
       title: "Agendar un proyecto",
-      time: "11:30 AM",
       category: "Profesional",
       priority: "Media",
       completed: false,
+      recurrence: "daily",
+      tutorial: true,
     },
   ]);
 
@@ -484,7 +543,7 @@ export default function HomeScreen() {
     const target = tasks.find((t) => t.id === taskId);
     if (!target || removingIds.includes(taskId)) return;
 
-    if (!target.completed) {
+    if (!isTaskCompleted(target)) {
       const validation = await verificarTareaCompletable(taskId);
       if (validation.blocked) {
         Alert.alert("Aviso", validation.message);
@@ -530,13 +589,16 @@ export default function HomeScreen() {
     ]).start();
   };
 
-  const completedCount = tasks.filter((t) => t.completed).length;
-  const pendingCount = tasks.length - completedCount;
+  const tasksForSelectedDay = tasks.filter(
+    (task) => isTaskScheduledForDay(task, selectedDay),
+  );
+  const completedCount = tasksForSelectedDay.filter(isTaskCompleted).length;
+  const pendingCount = tasksForSelectedDay.length - completedCount;
 
-  const filteredTasks = tasks.filter((task) => {
+  const filteredTasks = tasksForSelectedDay.filter((task) => {
     if (removingIds.includes(task.id)) return true;
-    if (filter === "pendientes") return !task.completed;
-    if (filter === "completadas") return task.completed;
+    if (filter === "pendientes") return !isTaskCompleted(task);
+    if (filter === "completadas") return isTaskCompleted(task);
     return !hiddenInTodas.includes(task.id);
   });
 
@@ -562,7 +624,7 @@ export default function HomeScreen() {
                 isSmall && styles.greetingTitleSmall,
               ]}
             >
-              Hola, {userName} 👋
+              Hola, {userName}
             </Text>
           </View>
 
@@ -780,6 +842,12 @@ export default function HomeScreen() {
           <View style={styles.agendaHeader}>
             <Text style={styles.agendaTitle}>Agenda Diaria</Text>
           </View>
+
+          {filteredTasks.length === 0 ? (
+            <Text style={styles.emptyAgendaText}>
+              No hay tareas programadas para este día.
+            </Text>
+          ) : null}
 
           {filteredTasks.map((task) => (
             <TaskCard
@@ -1223,6 +1291,12 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "700",
     color: COLORS.onSurface,
+  },
+  emptyAgendaText: {
+    color: COLORS.onSurfaceVariant,
+    fontSize: 13,
+    textAlign: "center",
+    paddingVertical: 24,
   },
   agendaCounter: {
     fontSize: 12,

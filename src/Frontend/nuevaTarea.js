@@ -1,8 +1,10 @@
 import { router } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
+  Alert,
   Animated,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -50,6 +52,56 @@ const COLORS = {
   onErrorContainer: "#93000a",
 };
 
+const CALENDAR_WEEKDAYS = ["L", "M", "X", "J", "V", "S", "D"];
+
+function getLocalDate(date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+function getLocalDateKey(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function getNextDay(date) {
+  const nextDay = getLocalDate(date);
+  nextDay.setDate(nextDay.getDate() + 1);
+  return nextDay;
+}
+
+function getNextSelectableTime(now) {
+  const minutesSinceMidnight = now.getHours() * 60 + now.getMinutes();
+  const nextQuarterHour =
+    Math.ceil((minutesSinceMidnight + 1) / 15) * 15;
+
+  if (nextQuarterHour < 24 * 60) {
+    return {
+      hours: Math.floor(nextQuarterHour / 60),
+      minutes: nextQuarterHour % 60,
+    };
+  }
+
+  return { hours: 23, minutes: 59 };
+}
+
+function isTimeAvailableForDate(date, hours, minutes, now) {
+  const selectedDateKey = getLocalDateKey(date);
+  const currentDateKey = getLocalDateKey(now);
+  if (selectedDateKey < currentDateKey) return false;
+  if (selectedDateKey > currentDateKey) return true;
+
+  const selectedTime = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+    hours,
+    minutes,
+  );
+  return selectedTime.getTime() > now.getTime();
+}
+
 export default function NuevaTareaScreen() {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -58,9 +110,18 @@ export default function NuevaTareaScreen() {
   // Campos del formulario
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState("");
-  const [selectedDate, setSelectedDate] = useState("hoy");
-  const [hours, setHours] = useState(15);
-  const [minutes, setMinutes] = useState(0);
+  const [selectedDate, setSelectedDate] = useState(() =>
+    getLocalDate(new Date()),
+  );
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const today = new Date();
+    return new Date(today.getFullYear(), today.getMonth(), 1);
+  });
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [currentTime, setCurrentTime] = useState(() => new Date());
+  const [initialTime] = useState(() => getNextSelectableTime(new Date()));
+  const [hours, setHours] = useState(initialTime.hours);
+  const [minutes, setMinutes] = useState(initialTime.minutes);
   const [duration, setDuration] = useState("30m");
   const [priority, setPriority] = useState("media");
   const [validationMethod, setValidationMethod] = useState("timer");
@@ -73,15 +134,80 @@ export default function NuevaTareaScreen() {
   const [toastAnim] = useState(() => new Animated.Value(0));
   const [isSaving, setIsSaving] = useState(false);
 
+  const today = getLocalDate(currentTime);
+  const todayKey = getLocalDateKey(today);
+  const tomorrow = getNextDay(today);
+  const tomorrowKey = getLocalDateKey(tomorrow);
+  const selectedDateKey = getLocalDateKey(selectedDate);
+  const firstWeekday = (calendarMonth.getDay() + 6) % 7;
+  const daysInCalendarMonth = new Date(
+    calendarMonth.getFullYear(),
+    calendarMonth.getMonth() + 1,
+    0,
+  ).getDate();
+  const calendarDays = Array.from(
+    { length: firstWeekday + daysInCalendarMonth },
+    (_, index) => {
+      if (index < firstWeekday) return null;
+      const date = new Date(
+        calendarMonth.getFullYear(),
+        calendarMonth.getMonth(),
+        index - firstWeekday + 1,
+      );
+      return { date, key: getLocalDateKey(date) };
+    },
+  );
+  const isPreviousMonthDisabled =
+    calendarMonth.getFullYear() < today.getFullYear() ||
+    (calendarMonth.getFullYear() === today.getFullYear() &&
+      calendarMonth.getMonth() <= today.getMonth());
+  const isTodaySelected = selectedDateKey === todayKey;
+  const isSelectedTimeAvailable = isTimeAvailableForDate(
+    selectedDate,
+    hours,
+    minutes,
+    currentTime,
+  );
+
+  useEffect(() => {
+    const interval = setInterval(() => setCurrentTime(new Date()), 15000);
+    return () => clearInterval(interval);
+  }, []);
+
   // Formato de hora HH:MM
   const formattedTime = `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 
+  const selectDate = (date) => {
+    const localDate = getLocalDate(date);
+    const now = new Date();
+
+    if (!isTimeAvailableForDate(localDate, hours, minutes, now)) {
+      const nextTime = getNextSelectableTime(now);
+      setHours(nextTime.hours);
+      setMinutes(nextTime.minutes);
+    }
+
+    setSelectedDate(localDate);
+  };
+
   const adjustTime = (deltaMinutes) => {
-    let total = hours * 60 + minutes + deltaMinutes;
-    if (total < 0) total = 24 * 60 + total;
-    total = total % (24 * 60);
+    const total = (hours * 60 + minutes + deltaMinutes + 24 * 60) % (24 * 60);
+    if (!isTimeAvailableForDate(selectedDate, Math.floor(total / 60), total % 60, new Date())) {
+      return;
+    }
     setHours(Math.floor(total / 60));
     setMinutes(total % 60);
+  };
+
+  const canAdjustTime = (deltaMinutes) => {
+    const total =
+      (hours * 60 + minutes + deltaMinutes + 24 * 60) % (24 * 60);
+    return isTimeAvailableForDate(
+      selectedDate,
+      Math.floor(total / 60),
+      total % 60,
+      currentTime,
+    );
   };
 
   const showToast = (message = "¡Tarea Guardada con éxito!") => {
@@ -107,6 +233,21 @@ export default function NuevaTareaScreen() {
       return false;
     }
 
+    if (
+      !isTimeAvailableForDate(
+        selectedDate,
+        hours,
+        minutes,
+        new Date(),
+      )
+    ) {
+      Alert.alert(
+        "Hora no disponible",
+        "Selecciona una hora posterior a la actual para programar la tarea hoy.",
+      );
+      return false;
+    }
+
     setIsSaving(true);
     await guardarNuevaTarea({
       title,
@@ -115,7 +256,7 @@ export default function NuevaTareaScreen() {
       category: "Personal",
       priority: priority === "alta" ? "Alta" : priority === "media" ? "Media" : "Baja",
       duration,
-      date: selectedDate === "hoy" ? "Hoy (24 Oct)" : selectedDate === "manana" ? "Mañana" : "Programada",
+      date: selectedDateKey,
       validationMethod,
       strictMode,
       notifications: notificationsEnabled ? notifyTiming : "disabled",
@@ -135,6 +276,23 @@ export default function NuevaTareaScreen() {
     }
 
     return true;
+  };
+
+  const openDatePicker = () => {
+    const currentDate = getLocalDate(new Date());
+    const nextSelectedDate =
+      selectedDateKey < getLocalDateKey(currentDate)
+        ? currentDate
+        : selectedDate;
+    selectDate(nextSelectedDate);
+    setCalendarMonth(
+      new Date(
+        nextSelectedDate.getFullYear(),
+        nextSelectedDate.getMonth(),
+        1,
+      ),
+    );
+    setShowDatePicker(true);
   };
 
   return (
@@ -185,8 +343,7 @@ export default function NuevaTareaScreen() {
                 </View>
                 <Text style={styles.motivationDesc} numberOfLines={2}>
                   Al completar recibirás{" "}
-                  <Text style={styles.motivationHighlight}>+1 Alimentación</Text> y
-                  mantendrás vivo el hábito.
+                  <Text style={styles.motivationHighlight}>+1 Alimentación</Text>
                 </Text>
               </View>
             </View>
@@ -249,33 +406,37 @@ export default function NuevaTareaScreen() {
               <Text style={styles.fieldSublabel}>Día asignado</Text>
               <View style={styles.dateSelectorRow}>
                 <Pressable
-                  onPress={() => setSelectedDate("hoy")}
+                  onPress={() => selectDate(new Date())}
                   style={[
                     styles.datePill,
-                    selectedDate === "hoy" && styles.datePillActive,
+                    selectedDateKey === todayKey && styles.datePillActive,
                   ]}
                 >
                   <Text
                     style={[
                       styles.datePillText,
-                      selectedDate === "hoy" && styles.datePillTextActive,
+                      selectedDateKey === todayKey && styles.datePillTextActive,
                     ]}
                   >
-                    Hoy (24 Oct)
+                    {`Hoy (${today.toLocaleDateString("es", {
+                      day: "numeric",
+                      month: "short",
+                    })})`}
                   </Text>
                 </Pressable>
 
                 <Pressable
-                  onPress={() => setSelectedDate("manana")}
+                  onPress={() => selectDate(tomorrow)}
                   style={[
                     styles.datePill,
-                    selectedDate === "manana" && styles.datePillActive,
+                    selectedDateKey === tomorrowKey && styles.datePillActive,
                   ]}
                 >
                   <Text
                     style={[
                       styles.datePillText,
-                      selectedDate === "manana" && styles.datePillTextActive,
+                      selectedDateKey === tomorrowKey &&
+                        styles.datePillTextActive,
                     ]}
                   >
                     Mañana
@@ -283,19 +444,31 @@ export default function NuevaTareaScreen() {
                 </Pressable>
 
                 <Pressable
-                  onPress={() => setSelectedDate("custom")}
+                  accessibilityRole="button"
+                  accessibilityLabel="Elegir fecha"
+                  onPress={openDatePicker}
                   style={[
                     styles.datePill,
-                    selectedDate === "custom" && styles.datePillActive,
+                    selectedDateKey !== todayKey &&
+                      selectedDateKey !== tomorrowKey &&
+                      styles.datePillActive,
                   ]}
                 >
                   <Text
                     style={[
                       styles.datePillText,
-                      selectedDate === "custom" && styles.datePillTextActive,
+                      selectedDateKey !== todayKey &&
+                        selectedDateKey !== tomorrowKey &&
+                        styles.datePillTextActive,
                     ]}
                   >
-                    ✏️ Elegir
+                    {selectedDateKey !== todayKey &&
+                    selectedDateKey !== tomorrowKey
+                      ? selectedDate.toLocaleDateString("es", {
+                          day: "numeric",
+                          month: "short",
+                        })
+                      : "✏️ Elegir"}
                   </Text>
                 </Pressable>
               </View>
@@ -317,9 +490,12 @@ export default function NuevaTareaScreen() {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Restar 15 minutos"
+                    accessibilityState={{ disabled: !canAdjustTime(-15) }}
+                    disabled={!canAdjustTime(-15)}
                     onPress={() => adjustTime(-15)}
                     style={({ pressed }) => [
                       styles.timeAdjustButton,
+                      !canAdjustTime(-15) && styles.timeAdjustButtonDisabled,
                       pressed && styles.pressed,
                     ]}
                   >
@@ -329,9 +505,12 @@ export default function NuevaTareaScreen() {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Sumar 15 minutos"
+                    accessibilityState={{ disabled: !canAdjustTime(15) }}
+                    disabled={!canAdjustTime(15)}
                     onPress={() => adjustTime(15)}
                     style={({ pressed }) => [
                       styles.timeAdjustButton,
+                      !canAdjustTime(15) && styles.timeAdjustButtonDisabled,
                       pressed && styles.pressed,
                     ]}
                   >
@@ -339,45 +518,14 @@ export default function NuevaTareaScreen() {
                   </Pressable>
                 </View>
               </View>
+              {!isSelectedTimeAvailable ? (
+                <Text style={styles.timeErrorText}>
+                  {isTodaySelected
+                    ? "No quedan horarios futuros disponibles hoy. Elige otro día."
+                    : "La fecha seleccionada ya pasó. Elige otro día."}
+                </Text>
+              ) : null}
 
-              {/* Chips de duración */}
-              <View style={styles.durationRow}>
-                <Text style={styles.durationLabel}>Duración:</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View style={styles.durationChipsWrapper}>
-                    {["15m", "30m", "1h", "2h"].map((item) => {
-                      const isSelected = duration === item;
-                      const label =
-                        item === "15m"
-                          ? "15 min"
-                          : item === "30m"
-                            ? "30 min"
-                            : item === "1h"
-                              ? "1 hora"
-                              : "2 horas";
-                      return (
-                        <Pressable
-                          key={item}
-                          onPress={() => setDuration(item)}
-                          style={[
-                            styles.durationChip,
-                            isSelected && styles.durationChipActive,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.durationChipText,
-                              isSelected && styles.durationChipTextActive,
-                            ]}
-                          >
-                            {label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </ScrollView>
-              </View>
             </View>
           </View>
 
@@ -398,11 +546,6 @@ export default function NuevaTareaScreen() {
                       : styles.priorityIndicatorLow,
                 ]}
               >
-                {priority === "alta"
-                  ? "¡Alta prioridad!"
-                  : priority === "media"
-                    ? "Media seleccionada"
-                    : "Baja seleccionada"}
               </Text>
             </View>
 
@@ -475,7 +618,7 @@ export default function NuevaTareaScreen() {
               <View style={styles.cardHeaderLeft}>
                 <Text style={styles.cardHeaderIcon}>🛡️</Text>
                 <View>
-                  <Text style={styles.cardHeaderTitle}>Método de Validación</Text>
+                  <Text style={styles.cardHeaderTitle}>Validación</Text>
                   <Text style={styles.cardHeaderSubtitle}>
                     Verificación sin fricción
                   </Text>
@@ -532,10 +675,47 @@ export default function NuevaTareaScreen() {
               </Pressable>
             </View>
 
-            <View style={styles.validationCallout}>
-              <View style={styles.validationCalloutHeader}>
+            {validationMethod === "timer" ? (
+              <View style={styles.durationRow}>
+                <Text style={styles.durationLabel}>Duración:</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View style={styles.durationChipsWrapper}>
+                    {["15m", "30m", "1h", "2h"].map((item) => {
+                      const isSelected = duration === item;
+                      const label =
+                        item === "15m"
+                          ? "15 min"
+                          : item === "30m"
+                            ? "30 min"
+                            : item === "1h"
+                              ? "1 hora"
+                              : "2 horas";
+                      return (
+                        <Pressable
+                          key={item}
+                          onPress={() => setDuration(item)}
+                          style={[
+                            styles.durationChip,
+                            isSelected && styles.durationChipActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.durationChipText,
+                              isSelected && styles.durationChipTextActive,
+                            ]}
+                          >
+                            {label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
               </View>
+            ) : null}
 
+            <View style={styles.validationCallout}>
               <View style={styles.strictModeRow}>
                 <View style={styles.strictModeLeft}>
                   <Text style={styles.lockIcon}>🔒</Text>
@@ -633,7 +813,7 @@ export default function NuevaTareaScreen() {
               </View>
               <View>
                 <Text style={styles.rewardLabel}>Recompensa Estimada</Text>
-                <Text style={styles.rewardValue}>+15 % de ánimo</Text>
+                <Text style={styles.rewardValue}>+5 % de ánimo</Text>
               </View>
             </View>
           </View>
@@ -643,11 +823,14 @@ export default function NuevaTareaScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Guardar Tarea en Agenda"
-              disabled={isSaving || title.trim() === ""}
+              disabled={
+                isSaving || title.trim() === "" || !isSelectedTimeAvailable
+              }
               onPress={() => saveTask(true)}
               style={({ pressed }) => [
                 styles.saveButton,
-                title.trim() === "" && styles.saveButtonDisabled,
+                (title.trim() === "" || !isSelectedTimeAvailable) &&
+                  styles.saveButtonDisabled,
                 pressed && styles.pressed,
               ]}
             >
@@ -658,11 +841,14 @@ export default function NuevaTareaScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Guardar y crear otra"
-              disabled={isSaving || title.trim() === ""}
+              disabled={
+                isSaving || title.trim() === "" || !isSelectedTimeAvailable
+              }
               onPress={() => saveTask(false)}
               style={({ pressed }) => [
                 styles.saveAnotherButton,
-                title.trim() === "" && styles.saveAnotherButtonDisabled,
+                (title.trim() === "" || !isSelectedTimeAvailable) &&
+                  styles.saveAnotherButtonDisabled,
                 pressed && styles.pressed,
               ]}
             >
@@ -672,6 +858,149 @@ export default function NuevaTareaScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <Modal
+        visible={showDatePicker}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowDatePicker(false)}
+      >
+        <View style={styles.calendarModalOverlay}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Cerrar calendario"
+            onPress={() => setShowDatePicker(false)}
+            style={styles.calendarBackdrop}
+          />
+          <View
+            style={[
+              styles.calendarModalCard,
+              { paddingBottom: Math.max(insets.bottom, 20) },
+            ]}
+          >
+            <View style={styles.calendarModalHandle} />
+            <View style={styles.calendarModalHeader}>
+              <View style={styles.calendarTitleContainer}>
+                <Text style={styles.calendarModalTitle}>Elegir fecha</Text>
+                <Text style={styles.calendarModalSubtitle}>
+                  Selecciona hoy o un día futuro
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Cerrar calendario"
+                onPress={() => setShowDatePicker(false)}
+                style={styles.calendarCloseButton}
+              >
+                <Text style={styles.calendarCloseText}>✕</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.calendarMonthNavigation}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Mes anterior"
+                accessibilityState={{ disabled: isPreviousMonthDisabled }}
+                disabled={isPreviousMonthDisabled}
+                onPress={() =>
+                  setCalendarMonth(
+                    (month) =>
+                      new Date(month.getFullYear(), month.getMonth() - 1, 1),
+                  )
+                }
+                style={[
+                  styles.calendarNavigationButton,
+                  isPreviousMonthDisabled && styles.calendarNavigationDisabled,
+                ]}
+              >
+                <Text style={styles.calendarNavigationText}>‹</Text>
+              </Pressable>
+              <Text style={styles.calendarMonthTitle}>
+                {calendarMonth.toLocaleDateString("es", {
+                  month: "long",
+                  year: "numeric",
+                })}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Mes siguiente"
+                onPress={() =>
+                  setCalendarMonth(
+                    (month) =>
+                      new Date(month.getFullYear(), month.getMonth() + 1, 1),
+                  )
+                }
+                style={styles.calendarNavigationButton}
+              >
+                <Text style={styles.calendarNavigationText}>›</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.calendarWeekHeader}>
+              {CALENDAR_WEEKDAYS.map((weekday, index) => (
+                <View key={`${weekday}-${index}`} style={styles.calendarDayCell}>
+                  <Text style={styles.calendarWeekdayText}>{weekday}</Text>
+                </View>
+              ))}
+            </View>
+
+            <View style={styles.calendarGrid}>
+              {calendarDays.map((day, index) => {
+                if (!day) {
+                  return (
+                    <View
+                      key={`empty-${index}`}
+                      style={styles.calendarDayCell}
+                    />
+                  );
+                }
+
+                const isDisabled = day.key < todayKey;
+                const isSelected = day.key === selectedDateKey;
+
+                return (
+                  <Pressable
+                    key={day.key}
+                    accessibilityRole="button"
+                    accessibilityLabel={day.date.toLocaleDateString("es", {
+                      day: "numeric",
+                      month: "long",
+                      year: "numeric",
+                    })}
+                    accessibilityState={{
+                      disabled: isDisabled,
+                      selected: isSelected,
+                    }}
+                    disabled={isDisabled}
+                    onPress={() => {
+                      selectDate(day.date);
+                      setShowDatePicker(false);
+                    }}
+                    style={styles.calendarDayCell}
+                  >
+                    <View
+                      style={[
+                        styles.calendarDayButton,
+                        isSelected && styles.calendarDaySelected,
+                        isDisabled && styles.calendarDayDisabled,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.calendarDayText,
+                          isSelected && styles.calendarDayTextSelected,
+                        ]}
+                      >
+                        {day.date.getDate()}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* ----------------- Feedback Toast Emergente ----------------- */}
       <Animated.View
@@ -977,6 +1306,134 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
+  calendarModalOverlay: {
+    flex: 1,
+    justifyContent: "flex-end",
+    backgroundColor: "rgba(40, 48, 68, 0.4)",
+  },
+  calendarBackdrop: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  calendarModalCard: {
+    width: "100%",
+    maxWidth: 520,
+    alignSelf: "center",
+    backgroundColor: COLORS.surfaceContainerLowest,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    gap: 14,
+  },
+  calendarModalHandle: {
+    width: 44,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: COLORS.outlineVariant,
+    alignSelf: "center",
+  },
+  calendarModalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  calendarTitleContainer: {
+    flex: 1,
+  },
+  calendarModalTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: COLORS.onSurface,
+  },
+  calendarModalSubtitle: {
+    fontSize: 12,
+    color: COLORS.onSurfaceVariant,
+    marginTop: 2,
+  },
+  calendarCloseButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: COLORS.surfaceContainerLow,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  calendarCloseText: {
+    fontSize: 14,
+    color: COLORS.onSurfaceVariant,
+  },
+  calendarMonthNavigation: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  calendarNavigationButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.surfaceContainerLow,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  calendarNavigationDisabled: {
+    opacity: 0.35,
+  },
+  calendarNavigationText: {
+    fontSize: 26,
+    lineHeight: 30,
+    color: COLORS.primary,
+  },
+  calendarMonthTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: COLORS.onSurface,
+    textTransform: "capitalize",
+  },
+  calendarWeekHeader: {
+    flexDirection: "row",
+  },
+  calendarGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+  },
+  calendarDayCell: {
+    width: "14.2857%",
+    height: 42,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  calendarWeekdayText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.outline,
+  },
+  calendarDayButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  calendarDaySelected: {
+    backgroundColor: COLORS.primary,
+  },
+  calendarDayDisabled: {
+    opacity: 0.32,
+  },
+  calendarDayText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.onSurface,
+  },
+  calendarDayTextSelected: {
+    color: COLORS.onPrimary,
+  },
+
   /* Time selector */
   timePickerContainer: {
     flexDirection: "row",
@@ -1021,10 +1478,17 @@ const styles = StyleSheet.create({
     shadowRadius: 2,
     elevation: 1,
   },
+  timeAdjustButtonDisabled: {
+    opacity: 0.4,
+  },
   timeAdjustIcon: {
     fontSize: 18,
     fontWeight: "700",
     color: COLORS.onSurface,
+  },
+  timeErrorText: {
+    color: COLORS.error,
+    fontSize: 12,
   },
 
   /* Duración */
@@ -1180,37 +1644,24 @@ const styles = StyleSheet.create({
     color: COLORS.outline,
   },
   validationCallout: {
+    alignSelf: "stretch",
+    maxWidth: "100%",
     backgroundColor: COLORS.surfaceContainerLow,
     borderRadius: 14,
-    padding: 12,
-    gap: 10,
-  },
-  validationCalloutHeader: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  calloutDropIcon: {
-    fontSize: 16,
-    marginTop: 1,
-  },
-  calloutText: {
-    flex: 1,
-    fontSize: 11,
-    color: COLORS.onSurfaceVariant,
-    lineHeight: 16,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
   strictModeRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.surfaceContainer,
+    gap: 8,
   },
   strictModeLeft: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
+    flexShrink: 1,
   },
   lockIcon: {
     fontSize: 13,
@@ -1219,6 +1670,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "600",
     color: COLORS.onSurface,
+    flexShrink: 1,
   },
 
   /* Notificaciones */
