@@ -17,6 +17,10 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { guardarNuevaTarea } from "../Backend";
+import {
+  addTaskToDeviceCalendar,
+  scheduleTaskNotifications,
+} from "../Backend/notificacionesTareas";
 
 /* ------------------------------------------------------------------ */
 /* Tokens de color extraídos de la configuración de diseño            */
@@ -53,6 +57,7 @@ const COLORS = {
 };
 
 const CALENDAR_WEEKDAYS = ["L", "M", "X", "J", "V", "S", "D"];
+const MIN_TASK_LEAD_TIME_MS = 2 * 60 * 1000;
 
 function getLocalDate(date) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
@@ -71,19 +76,18 @@ function getNextDay(date) {
   return nextDay;
 }
 
-function getNextSelectableTime(now) {
-  const minutesSinceMidnight = now.getHours() * 60 + now.getMinutes();
-  const nextQuarterHour =
-    Math.ceil((minutesSinceMidnight + 1) / 15) * 15;
-
-  if (nextQuarterHour < 24 * 60) {
-    return {
-      hours: Math.floor(nextQuarterHour / 60),
-      minutes: nextQuarterHour % 60,
-    };
+function getNextSelectableSchedule(now) {
+  const earliestTime = new Date(now.getTime() + MIN_TASK_LEAD_TIME_MS);
+  earliestTime.setSeconds(0, 0);
+  if (earliestTime.getTime() < now.getTime() + MIN_TASK_LEAD_TIME_MS) {
+    earliestTime.setMinutes(earliestTime.getMinutes() + 1);
   }
 
-  return { hours: 23, minutes: 59 };
+  return {
+    date: getLocalDate(earliestTime),
+    hours: earliestTime.getHours(),
+    minutes: earliestTime.getMinutes(),
+  };
 }
 
 function isTimeAvailableForDate(date, hours, minutes, now) {
@@ -99,7 +103,7 @@ function isTimeAvailableForDate(date, hours, minutes, now) {
     hours,
     minutes,
   );
-  return selectedTime.getTime() > now.getTime();
+  return selectedTime.getTime() >= now.getTime() + MIN_TASK_LEAD_TIME_MS;
 }
 
 export default function NuevaTareaScreen() {
@@ -110,18 +114,23 @@ export default function NuevaTareaScreen() {
   // Campos del formulario
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState("");
+  const [initialSchedule] = useState(() =>
+    getNextSelectableSchedule(new Date()),
+  );
   const [selectedDate, setSelectedDate] = useState(() =>
-    getLocalDate(new Date()),
+    initialSchedule.date,
   );
   const [calendarMonth, setCalendarMonth] = useState(() => {
-    const today = new Date();
-    return new Date(today.getFullYear(), today.getMonth(), 1);
+    return new Date(
+      initialSchedule.date.getFullYear(),
+      initialSchedule.date.getMonth(),
+      1,
+    );
   });
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [currentTime, setCurrentTime] = useState(() => new Date());
-  const [initialTime] = useState(() => getNextSelectableTime(new Date()));
-  const [hours, setHours] = useState(initialTime.hours);
-  const [minutes, setMinutes] = useState(initialTime.minutes);
+  const [hours, setHours] = useState(initialSchedule.hours);
+  const [minutes, setMinutes] = useState(initialSchedule.minutes);
   const [duration, setDuration] = useState("30m");
   const [priority, setPriority] = useState("media");
   const [validationMethod, setValidationMethod] = useState("timer");
@@ -178,13 +187,16 @@ export default function NuevaTareaScreen() {
   const formattedTime = `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 
   const selectDate = (date) => {
-    const localDate = getLocalDate(date);
+    let localDate = getLocalDate(date);
     const now = new Date();
 
     if (!isTimeAvailableForDate(localDate, hours, minutes, now)) {
-      const nextTime = getNextSelectableTime(now);
-      setHours(nextTime.hours);
-      setMinutes(nextTime.minutes);
+      const nextSchedule = getNextSelectableSchedule(now);
+      setHours(nextSchedule.hours);
+      setMinutes(nextSchedule.minutes);
+      if (getLocalDateKey(nextSchedule.date) > getLocalDateKey(localDate)) {
+        localDate = nextSchedule.date;
+      }
     }
 
     setSelectedDate(localDate);
@@ -243,36 +255,109 @@ export default function NuevaTareaScreen() {
     ) {
       Alert.alert(
         "Hora no disponible",
-        "Selecciona una hora posterior a la actual para programar la tarea hoy.",
+        "Programa la tarea al menos dos minutos después de la hora actual.",
       );
       return false;
     }
 
     setIsSaving(true);
-    await guardarNuevaTarea({
-      title,
-      desc,
-      time: formattedTime,
-      category: "Personal",
-      priority: priority === "alta" ? "Alta" : priority === "media" ? "Media" : "Baja",
-      duration,
-      date: selectedDateKey,
-      validationMethod,
-      strictMode,
-      notifications: notificationsEnabled ? notifyTiming : "disabled",
-    });
+    let task;
+    try {
+      task = await guardarNuevaTarea({
+        title,
+        desc,
+        time: formattedTime,
+        category: "Personal",
+        priority:
+          priority === "alta" ? "Alta" : priority === "media" ? "Media" : "Baja",
+        duration,
+        date: selectedDateKey,
+        validationMethod,
+        strictMode: validationMethod === "timer" && strictMode,
+        notifications: notificationsEnabled ? notifyTiming : "disabled",
+      });
+    } catch (_error) {
+      setIsSaving(false);
+      Alert.alert("No se pudo guardar", "Intenta guardar la tarea de nuevo.");
+      return false;
+    }
+
+    if (!task) {
+      setIsSaving(false);
+      Alert.alert("No se pudo guardar", "Intenta guardar la tarea de nuevo.");
+      return false;
+    }
+
+    const scheduledAt = new Date(
+      selectedDate.getFullYear(),
+      selectedDate.getMonth(),
+      selectedDate.getDate(),
+      hours,
+      minutes,
+    );
+    const integrationIssues = [];
+
+    try {
+      const notificationResult = await scheduleTaskNotifications(
+        task,
+        scheduledAt,
+        notificationsEnabled,
+        notifyTiming,
+      );
+      if (notificationResult.supported === false) {
+        integrationIssues.push(
+          "Las notificaciones y el calendario están disponibles en la app móvil.",
+        );
+      } else if (!notificationResult.permissionGranted) {
+        integrationIssues.push(
+          notificationsEnabled
+            ? "Activa los permisos de notificación para recibir el aviso y el recordatorio."
+            : "Activa los permisos de notificación para recibir el aviso de tarea agendada.",
+        );
+      }
+    } catch (_error) {
+      integrationIssues.push("No se pudo programar la notificación de la tarea.");
+    }
+
+    try {
+      const calendarResult = await addTaskToDeviceCalendar(task, scheduledAt);
+      if (
+        calendarResult.supported !== false &&
+        !calendarResult.permissionGranted
+      ) {
+        integrationIssues.push(
+          "Activa el permiso del calendario para guardar allí esta tarea.",
+        );
+      }
+    } catch (_error) {
+      integrationIssues.push("No se pudo guardar la tarea en el calendario.");
+    }
+
     setIsSaving(false);
 
-    showToast("¡Tarea Guardada con éxito!");
-
-    if (shouldNavigateBack) {
-      setTimeout(() => {
+    const finishSaving = () => {
+      if (shouldNavigateBack) {
         router.back();
-      }, 900);
+      } else {
+        setTitle("");
+        setDesc("");
+      }
+    };
+
+    if (integrationIssues.length > 0) {
+      Alert.alert(
+        "Tarea guardada",
+        `La tarea quedó guardada en Octopus, pero:\n\n${integrationIssues.join("\n")}`,
+        [{ text: "Entendido", onPress: finishSaving }],
+      );
     } else {
-      // Limpiar para crear otra
-      setTitle("");
-      setDesc("");
+      showToast("¡Tarea Guardada con éxito!");
+      if (shouldNavigateBack) {
+        setTimeout(finishSaving, 900);
+      } else {
+        setTitle("");
+        setDesc("");
+      }
     }
 
     return true;
@@ -489,7 +574,7 @@ export default function NuevaTareaScreen() {
                 <View style={styles.timeButtonsRow}>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Restar 15 minutos"
+                    accessibilityLabel="Restar un minuto"
                     accessibilityState={{ disabled: !canAdjustTime(-15) }}
                     disabled={!canAdjustTime(-15)}
                     onPress={() => adjustTime(-15)}
@@ -504,7 +589,7 @@ export default function NuevaTareaScreen() {
 
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Sumar 15 minutos"
+                    accessibilityLabel="Sumar un minuto"
                     accessibilityState={{ disabled: !canAdjustTime(15) }}
                     disabled={!canAdjustTime(15)}
                     onPress={() => adjustTime(15)}
@@ -521,7 +606,7 @@ export default function NuevaTareaScreen() {
               {!isSelectedTimeAvailable ? (
                 <Text style={styles.timeErrorText}>
                   {isTodaySelected
-                    ? "No quedan horarios futuros disponibles hoy. Elige otro día."
+                    ? "La hora debe ser al menos dos minutos posterior a la actual. Elige otro día si no quedan horarios disponibles hoy."
                     : "La fecha seleccionada ya pasó. Elige otro día."}
                 </Text>
               ) : null}
@@ -715,25 +800,27 @@ export default function NuevaTareaScreen() {
               </View>
             ) : null}
 
-            <View style={styles.validationCallout}>
-              <View style={styles.strictModeRow}>
-                <View style={styles.strictModeLeft}>
-                  <Text style={styles.lockIcon}>🔒</Text>
-                  <Text style={styles.strictModeLabel}>
-                    Modo estricto (Pausa si sales)
-                  </Text>
+            {validationMethod === "timer" ? (
+              <View style={styles.validationCallout}>
+                <View style={styles.strictModeRow}>
+                  <View style={styles.strictModeLeft}>
+                    <Text style={styles.lockIcon}>🔒</Text>
+                    <Text style={styles.strictModeLabel}>
+                      Modo estricto (Pausa si sales)
+                    </Text>
+                  </View>
+                  <Switch
+                    value={strictMode}
+                    onValueChange={setStrictMode}
+                    trackColor={{
+                      false: COLORS.surfaceContainerHighest,
+                      true: COLORS.primaryContainer,
+                    }}
+                    thumbColor="#ffffff"
+                  />
                 </View>
-                <Switch
-                  value={strictMode}
-                  onValueChange={setStrictMode}
-                  trackColor={{
-                    false: COLORS.surfaceContainerHighest,
-                    true: COLORS.primaryContainer,
-                  }}
-                  thumbColor="#ffffff"
-                />
               </View>
-            </View>
+            ) : null}
           </View>
 
           {/* ----------------- 6. Recordatorio Local (HU-06) ----------------- */}

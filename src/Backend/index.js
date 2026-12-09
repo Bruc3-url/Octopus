@@ -8,7 +8,9 @@ export {
   registrarUsuario,
 } from "./registrar";
 export {
+  actualizarEstadoTemporizador,
   guardarNuevaTarea,
+  marcarTareaCompletada,
   obtenerTareas,
   subscribeTasks,
   toggleTareaCompletada,

@@ -137,6 +137,8 @@ export async function guardarNuevaTarea(tarea) {
       duration: tarea.duration || "30m",
       date: tarea.date || "Hoy",
       validationMethod: tarea.validationMethod || "timer",
+      strictMode:
+        tarea.validationMethod === "timer" && tarea.strictMode !== false,
       completed: false,
       createdAt: Date.now(),
     };
@@ -181,35 +183,46 @@ export async function verificarTareaCompletable(taskId, existingTasks) {
   }
 }
 
-export async function toggleTareaCompletada(taskId) {
+async function setTareaCompletada(taskId, completed) {
   try {
     const actual = await obtenerTareas();
-    const validation = await verificarTareaCompletable(taskId, actual);
-    if (validation.blocked) {
-      return {
-        tasks: null,
-        blocked: true,
-        message: validation.message,
-      };
+    const target = actual.find((t) => t.id === taskId);
+    if (!target) {
+      return { tasks: actual, blocked: false };
     }
 
-    const target = actual.find((t) => t.id === taskId);
     const wasCompleted = Boolean(target?.completed);
+    const shouldBeCompleted = completed ?? !wasCompleted;
+
+    if (wasCompleted === shouldBeCompleted) {
+      return { tasks: actual, blocked: false };
+    }
+
+    if (shouldBeCompleted) {
+      const validation = await verificarTareaCompletable(taskId, actual);
+      if (validation.blocked) {
+        return {
+          tasks: null,
+          blocked: true,
+          message: validation.message,
+        };
+      }
+    }
 
     const listaActualizada = actual.map((t) =>
       t.id === taskId
         ? {
             ...t,
-            completed: !t.completed,
+            completed: shouldBeCompleted,
             ...(t.recurrence === "daily"
-              ? { completedAt: t.completed ? null : Date.now() }
+              ? { completedAt: shouldBeCompleted ? Date.now() : null }
               : {}),
           }
         : t,
     );
     const key = await getTasksStorageKey();
     await AsyncStorage.setItem(key, JSON.stringify(listaActualizada));
-    if (target && !wasCompleted) {
+    if (shouldBeCompleted && !wasCompleted) {
       await registrarTareaCompletadaEnRacha();
       await agregarAlimentoPorTarea(1);
     }
@@ -217,6 +230,37 @@ export async function toggleTareaCompletada(taskId) {
     return { tasks: listaActualizada, blocked: false };
   } catch (_e) {
     return { tasks: null, blocked: false };
+  }
+}
+
+export async function toggleTareaCompletada(taskId) {
+  return setTareaCompletada(taskId, null);
+}
+
+export async function marcarTareaCompletada(taskId) {
+  return setTareaCompletada(taskId, true);
+}
+
+export async function actualizarEstadoTemporizador(taskId, changes) {
+  try {
+    const actual = await obtenerTareas();
+    const target = actual.find(
+      (task) =>
+        task.id === taskId &&
+        task.validationMethod === "timer" &&
+        !task.completed,
+    );
+    if (!target) return null;
+
+    const updatedTasks = actual.map((task) =>
+      task.id === taskId ? { ...task, ...changes } : task,
+    );
+    const key = await getTasksStorageKey();
+    await AsyncStorage.setItem(key, JSON.stringify(updatedTasks));
+    notifyListeners(updatedTasks);
+    return updatedTasks.find((task) => task.id === taskId);
+  } catch (_error) {
+    return null;
   }
 }
 

@@ -442,6 +442,7 @@ export default function HomeScreen() {
 
   const [filter, setFilter] = useState("pendientes");
   const [currentDate, setCurrentDate] = useState(() => new Date());
+  const [weekDate, setWeekDate] = useState(() => new Date());
   const [selectedDay, setSelectedDay] = useState(() =>
     getLocalDateKey(currentDate),
   );
@@ -456,7 +457,7 @@ export default function HomeScreen() {
   const [removingIds, setRemovingIds] = useState([]);
   const [hiddenInTodas, setHiddenInTodas] = useState([]);
   const petScale = useState(new Animated.Value(1))[0];
-  const weekDays = getWeekDays(currentDate);
+  const weekDays = getWeekDays(weekDate);
   const petLevelProgress =
     petState.requiredFeedings > 0
       ? Math.min(
@@ -476,6 +477,7 @@ export default function HomeScreen() {
     const timeout = setTimeout(() => {
       const today = new Date();
       setCurrentDate(today);
+      setWeekDate(today);
       setSelectedDay(getLocalDateKey(today));
     }, Math.max(0, nextMidnight.getTime() - Date.now()));
 
@@ -587,6 +589,16 @@ export default function HomeScreen() {
         useNativeDriver: true,
       }),
     ]).start();
+  };
+
+  const navigateWeek = (weekOffset) => {
+    const nextWeekDate = new Date(weekDate);
+    nextWeekDate.setDate(nextWeekDate.getDate() + weekOffset * 7);
+    setWeekDate(nextWeekDate);
+
+    const [year, month, day] = selectedDay.split("-").map(Number);
+    const nextSelectedDate = new Date(year, month - 1, day + weekOffset * 7);
+    setSelectedDay(getLocalDateKey(nextSelectedDate));
   };
 
   const tasksForSelectedDay = tasks.filter(
@@ -744,7 +756,31 @@ export default function HomeScreen() {
 
         {/* ----------------- 3. Tira de Días y Filtros (Responsive) ----------------- */}
         <View style={styles.quickActionBar}>
-          {/* Tira horizontal de días adaptable (flex: 1 en cada día) */}
+          <View style={styles.weekNavigation}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Semana anterior"
+              onPress={() => navigateWeek(-1)}
+              style={styles.weekNavigationButton}
+            >
+              <Text style={styles.weekNavigationArrow}>‹</Text>
+            </Pressable>
+            <Text style={styles.weekNavigationLabel}>
+              {weekDays[0].date.toLocaleDateString("es", {
+                month: "long",
+                year: "numeric",
+              })}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Semana siguiente"
+              onPress={() => navigateWeek(1)}
+              style={styles.weekNavigationButton}
+            >
+              <Text style={styles.weekNavigationArrow}>›</Text>
+            </Pressable>
+          </View>
+
           <View style={styles.weekStrip}>
             {weekDays.map((item) => {
               const isSelected = selectedDay === item.key;
@@ -1216,6 +1252,32 @@ const styles = StyleSheet.create({
   /* 3. Tira de días y chips */
   quickActionBar: {
     gap: 10,
+  },
+  weekNavigation: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 2,
+  },
+  weekNavigationButton: {
+    width: 32,
+    height: 32,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 16,
+    backgroundColor: COLORS.surfaceContainer,
+  },
+  weekNavigationArrow: {
+    color: COLORS.primary,
+    fontSize: 24,
+    lineHeight: 28,
+    fontWeight: "700",
+  },
+  weekNavigationLabel: {
+    color: COLORS.onSurfaceVariant,
+    fontSize: 12,
+    fontWeight: "700",
+    textTransform: "capitalize",
   },
   weekStrip: {
     flexDirection: "row",
