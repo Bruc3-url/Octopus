@@ -1,3 +1,4 @@
+import { router } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -296,7 +297,7 @@ function StreakCircle({ count }) {
   );
 }
 
-function TaskCard({ task, isRemoving, onToggle }) {
+function TaskCard({ task, isRemoving, onToggle, onResumeTimer }) {
   const [opacity] = useState(() => new Animated.Value(1));
   const [scale] = useState(() => new Animated.Value(1));
 
@@ -322,6 +323,11 @@ function TaskCard({ task, isRemoving, onToggle }) {
 
   const isChecked = isTaskCompleted(task) || isRemoving;
   const showTaskTime = !isTutorialTask(task) && Boolean(task.time);
+  const canResumeTimer =
+    task.validationMethod === "timer" &&
+    task.timerPausedByNavigation === true &&
+    typeof task.timerPausedRemainingMs === "number" &&
+    !isChecked;
 
   return (
     <Animated.View
@@ -406,6 +412,16 @@ function TaskCard({ task, isRemoving, onToggle }) {
             <Text style={styles.moreOptionsText}>⋮</Text>
           </Pressable>
         </View>
+        {canResumeTimer ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Reanudar cronómetro de ${task.title}`}
+            onPress={() => onResumeTimer(task)}
+            style={styles.resumeTimerButton}
+          >
+            <Text style={styles.resumeTimerText}>Reanudar cronómetro</Text>
+          </Pressable>
+        ) : null}
       </View>
     </Animated.View>
   );
@@ -574,6 +590,12 @@ export default function HomeScreen() {
     if (result?.tasks) {
       setTasks(result.tasks);
     }
+  };
+
+  const resumeTimer = (task) => {
+    router.push(
+      `/task-timer?taskId=${encodeURIComponent(task.id)}&startedAt=${task.timerStartedAt}`,
+    );
   };
 
   const cheerPet = () => {
@@ -891,6 +913,7 @@ export default function HomeScreen() {
               task={task}
               isRemoving={removingIds.includes(task.id)}
               onToggle={toggleTask}
+              onResumeTimer={resumeTimer}
             />
           ))}
         </View>
@@ -1435,6 +1458,18 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     gap: 6,
+  },
+  resumeTimerButton: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: COLORS.primaryFixed,
+  },
+  resumeTimerText: {
+    color: COLORS.onPrimaryFixed,
+    fontSize: 11,
+    fontWeight: "700",
   },
   taskTags: {
     flexDirection: "row",

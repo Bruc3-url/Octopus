@@ -72,8 +72,9 @@ export async function guardarNuevoProyecto(proyecto) {
     };
     const listaActualizada = [nuevo, ...actual];
     await AsyncStorage.setItem(key, JSON.stringify(listaActualizada));
+    const reward = await agregarAlimentoPorProyecto(1);
     notifyListeners(listaActualizada);
-    return nuevo;
+    return { project: nuevo, rewardGranted: reward !== null };
   } catch (_e) {
     return null;
   }
@@ -83,16 +84,10 @@ export async function toggleProyectoCompletado(projectId) {
   try {
     const key = await getProjectsStorageKey();
     const actual = await obtenerProyectos();
-    const target = actual.find((p) => p.id === projectId);
-    const wasCompleted = Boolean(target?.completed);
-
     const listaActualizada = actual.map((p) =>
       p.id === projectId ? { ...p, completed: !p.completed } : p,
     );
     await AsyncStorage.setItem(key, JSON.stringify(listaActualizada));
-    if (target && !wasCompleted) {
-      await agregarAlimentoPorProyecto(1);
-    }
     notifyListeners(listaActualizada);
     return listaActualizada;
   } catch (_e) {

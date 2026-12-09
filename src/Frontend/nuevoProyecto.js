@@ -1,6 +1,7 @@
 import { router } from "expo-router";
 import { useState } from "react";
 import {
+  Alert,
   Animated,
   KeyboardAvoidingView,
   Modal,
@@ -190,7 +191,7 @@ export default function NuevoProyectoScreen() {
     const projectStartDate =
       startDate > currentDate ? startDate : getNextDay(currentDate);
     setStartDate(projectStartDate);
-    await guardarNuevoProyecto({
+    const result = await guardarNuevoProyecto({
       name,
       vision,
       icon: selectedEmoji,
@@ -203,6 +204,23 @@ export default function NuevoProyectoScreen() {
       subtasks: subtasks.filter((s) => s.title.trim() !== ""),
     });
     setIsSaving(false);
+
+    if (!result?.project) {
+      Alert.alert(
+        "No se pudo crear el proyecto",
+        "Intenta guardar el proyecto de nuevo.",
+      );
+      return;
+    }
+
+    if (!result.rewardGranted) {
+      Alert.alert(
+        "Proyecto creado",
+        "El proyecto se guardó, pero no se pudo entregar la recompensa de Octy.",
+        [{ text: "Entendido", onPress: () => router.back() }],
+      );
+      return;
+    }
 
     // Animación del Toast
     setShowToast(true);
@@ -932,7 +950,7 @@ export default function NuevoProyectoScreen() {
             <View style={styles.toastTextColumn}>
               <Text style={styles.toastTitle}>¡Proyecto Sumergido!</Text>
               <Text style={styles.toastDesc}>
-                Octy ha comenzado a colocar los primeros corales.
+                Recibiste un pez de +3 alimentaciones y +20% de ánimo.
               </Text>
             </View>
           </View>

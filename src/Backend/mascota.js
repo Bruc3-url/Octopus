@@ -159,8 +159,8 @@ export async function agregarAlimentoPorProyecto(cantidad = 1) {
       feedingsInLevel: current.feedingsInLevel,
       fish1: current.fish1,
       fish3: current.fish3 + cantidad,
-      vitality: current.vitality,
-      vitalityUpdatedAt: current.vitalityUpdatedAt,
+      vitality: Math.min(100, current.vitality + 20 * cantidad),
+      vitalityUpdatedAt: Date.now(),
     });
   } catch (_e) {
     return null;

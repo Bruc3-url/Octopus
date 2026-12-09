@@ -61,6 +61,7 @@ export default function TaskTimerScheduler() {
         const updatedTask = await actualizarEstadoTemporizador(task.id, {
           timerStartedAt: startedAt,
           timerPausedRemainingMs: null,
+          timerPausedByNavigation: false,
         });
         if (!updatedTask) {
           launchedTaskIds.delete(task.id);
@@ -90,6 +91,7 @@ export default function TaskTimerScheduler() {
       const activeTask = tasks.find(
         (task) =>
           Number(task.timerStartedAt) > 0 &&
+          task.timerPausedByNavigation !== true &&
           !isTaskCompleted(task) &&
           !launchedTaskIds.has(task.id),
       );
@@ -128,7 +130,9 @@ export default function TaskTimerScheduler() {
 
         const startTime = getTaskStartTime(task);
         if (Number(task.timerStartedAt) > 0) {
-          if (isAppActive) startTimer(task);
+          if (isAppActive && task.timerPausedByNavigation !== true) {
+            startTimer(task);
+          }
         } else if (startTime !== null && startTime <= now) {
           if (initialLoad || !isAppActive) {
             ignoredTaskIds.add(task.id);

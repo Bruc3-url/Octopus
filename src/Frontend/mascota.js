@@ -319,7 +319,7 @@ export default function MascotaScreen() {
       Alert.alert(
         "Sin alimento disponible",
         tipo === "fish3"
-          ? "Completa proyectos para conseguir peces dorados (🐠 = 3 alimentaciones)."
+          ? "Crea proyectos para conseguir peces dorados (🐠 = 3 alimentaciones)."
           : "Completa tareas para conseguir peces azules (🐟 = 1 alimentación).",
       );
       return;

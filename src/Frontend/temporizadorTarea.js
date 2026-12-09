@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  Alert,
+  AppState,
+  BackHandler,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -16,6 +24,7 @@ const COLORS = {
   muted: "#a7bdcc",
   error: "#ffb4ab",
 };
+const TIMER_PROGRESS_SEGMENTS = 72;
 
 function isTaskCompleted(task) {
   return task.completed === true || task.completed === "true";
@@ -85,8 +94,10 @@ export default function TemporizadorTareaScreen() {
               ? startedAt
               : Date.now();
         const savedRemaining = scheduledTask.timerPausedRemainingMs;
+        const hasSavedRemaining =
+          typeof savedRemaining === "number" && savedRemaining >= 0;
         const remaining =
-          typeof savedRemaining === "number" && savedRemaining >= 0
+          hasSavedRemaining
             ? savedRemaining
             : Math.max(
                 0,
@@ -98,9 +109,11 @@ export default function TemporizadorTareaScreen() {
         setTask(scheduledTask);
         setRemainingMs(remaining);
         setStatus("running");
-        if (savedRemaining !== null && savedRemaining !== undefined) {
+        if (hasSavedRemaining) {
           actualizarEstadoTemporizador(scheduledTask.id, {
+            timerStartedAt: Date.now() - (durationMs - remaining),
             timerPausedRemainingMs: null,
+            timerPausedByNavigation: false,
           });
         }
       })
@@ -136,6 +149,43 @@ export default function TemporizadorTareaScreen() {
 
     setStatus("completed");
   }, [task]);
+
+  const handleGoHome = useCallback(async () => {
+    if (!task || status === "completed" || status === "completing") {
+      router.replace("/home");
+      return;
+    }
+
+    const remaining =
+      endTimeRef.current === null
+        ? remainingMsRef.current
+        : Math.max(0, endTimeRef.current - Date.now());
+    if (remaining === 0) {
+      await completeTask();
+      return;
+    }
+
+    endTimeRef.current = null;
+    remainingMsRef.current = remaining;
+    setRemainingMs(remaining);
+    setIsPaused(true);
+    const updatedTask = await actualizarEstadoTemporizador(task.id, {
+      timerPausedRemainingMs: remaining,
+      timerPausedByNavigation: true,
+    });
+
+    if (!updatedTask) {
+      endTimeRef.current = Date.now() + remaining;
+      setIsPaused(false);
+      Alert.alert(
+        "No se pudo pausar el cronómetro",
+        "Intenta volver al Home de nuevo.",
+      );
+      return;
+    }
+
+    router.replace("/home");
+  }, [completeTask, status, task]);
 
   useEffect(() => {
     if (!task || status !== "running" || isPaused) return undefined;
@@ -179,6 +229,7 @@ export default function TemporizadorTareaScreen() {
         setIsPaused(true);
         actualizarEstadoTemporizador(task.id, {
           timerPausedRemainingMs: pausedRemaining,
+          timerPausedByNavigation: false,
         });
       } else if (
         shouldPause &&
@@ -186,10 +237,15 @@ export default function TemporizadorTareaScreen() {
         nextState === "active" &&
         isPaused
       ) {
-        endTimeRef.current = Date.now() + remainingMsRef.current;
+        const resumedAt = Date.now();
+        endTimeRef.current = resumedAt + remainingMsRef.current;
         setIsPaused(false);
         actualizarEstadoTemporizador(task.id, {
+          timerStartedAt:
+            resumedAt -
+            (getDurationMs(task.duration) - remainingMsRef.current),
           timerPausedRemainingMs: null,
+          timerPausedByNavigation: false,
         });
       }
 
@@ -226,73 +282,132 @@ export default function TemporizadorTareaScreen() {
 
   const formattedRemaining =
     remainingMs === null ? "--:--" : formatRemainingTime(remainingMs);
+  const durationMs = task ? getDurationMs(task.duration) : 0;
+  const progressFraction =
+    durationMs > 0 && remainingMs !== null
+      ? Math.min(1, Math.max(0, remainingMs / durationMs))
+      : 0;
+  const activeProgressSegments = Math.ceil(
+    progressFraction * TIMER_PROGRESS_SEGMENTS,
+  );
 
   return (
     <SafeAreaView style={styles.screen}>
       <View style={styles.content}>
-        <Text style={styles.brand}>OCTOPUS · MODO ENFOQUE</Text>
+        <View style={styles.topBar}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Volver al Home y pausar el cronómetro"
+            onPress={handleGoHome}
+            style={styles.backButton}
+          >
+            <Text style={styles.backArrow}>‹</Text>
+          </Pressable>
+          <Text style={styles.brand}>OCTOPUS · MODO ENFOQUE</Text>
+          <View style={styles.backButtonSpacer} />
+        </View>
 
-        {task ? (
-          <>
-            <View style={styles.taskPanel}>
-              <Text style={styles.taskEyebrow}>TAREA EN CURSO</Text>
-              <Text style={styles.taskTitle}>{task.title}</Text>
-              {task.desc ? (
-                <Text style={styles.taskDescription}>{task.desc}</Text>
+        <View style={styles.focusContent}>
+          {task ? (
+            <>
+              <View style={styles.taskCard}>
+                <Text style={styles.taskEyebrow}>TAREA EN CURSO</Text>
+                <Text style={styles.taskTitle}>{task.title}</Text>
+                {task.desc ? (
+                  <Text style={styles.taskDescription}>{task.desc}</Text>
+                ) : null}
+
+                <View style={styles.timerFace}>
+                  <View
+                    pointerEvents="none"
+                    style={styles.progressRing}
+                  >
+                    {Array.from({ length: TIMER_PROGRESS_SEGMENTS }, (_, index) => (
+                      <View
+                        key={index}
+                        pointerEvents="none"
+                        style={[
+                          styles.progressTickRotation,
+                          {
+                            transform: [
+                              {
+                                rotate: `${(index * 360) / TIMER_PROGRESS_SEGMENTS}deg`,
+                              },
+                            ],
+                          },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.progressTick,
+                            index < activeProgressSegments
+                              ? styles.progressTickActive
+                              : styles.progressTickInactive,
+                          ]}
+                        />
+                      </View>
+                    ))}
+                  </View>
+                  <View style={styles.timerCenter}>
+                    <Text style={styles.timerLabel}>
+                      {status === "completed"
+                        ? "TIEMPO COMPLETADO"
+                        : "TIEMPO RESTANTE"}
+                    </Text>
+                    <Text style={styles.timerText}>{formattedRemaining}</Text>
+                    {isPaused && status === "running" ? (
+                      <Text style={styles.pausedLabel}>
+                        PAUSADO · vuelve a Octopus para continuar
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+              </View>
+
+              {status === "running" ? (
+                <Text style={styles.helperText}>
+                  {task.strictMode !== false
+                    ? "Modo estricto: se pausa si sales de Octopus. La flecha guarda el tiempo y vuelve al Home."
+                    : "Sigue corriendo en segundo plano; la flecha lo pausa y vuelve al Home."}
+                </Text>
               ) : null}
-            </View>
 
-            <View style={styles.timerFace}>
-              <Text style={styles.timerLabel}>
-                {status === "completed" ? "TIEMPO COMPLETADO" : "TIEMPO RESTANTE"}
-              </Text>
-              <Text style={styles.timerText}>{formattedRemaining}</Text>
-              {isPaused && status === "running" ? (
-                <Text style={styles.pausedLabel}>PAUSADO · vuelve a Octopus para continuar</Text>
+              {status === "completing" ? (
+                <Text style={styles.resultText}>
+                  Guardando la tarea como completada…
+                </Text>
               ) : null}
+              {status === "completed" ? (
+                <Text style={styles.resultText}>
+                  ¡Tiempo cumplido! La tarea quedó marcada como hecha.
+                </Text>
+              ) : null}
+            </>
+          ) : null}
+
+          {status === "error" ? (
+            <View style={styles.errorPanel}>
+              <Text style={styles.errorText}>{errorMessage}</Text>
+              {task && remainingMs === 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={handleRetry}
+                  style={styles.retryButton}
+                >
+                  <Text style={styles.retryButtonText}>Reintentar</Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => router.replace("/home")}
+                  style={styles.retryButton}
+                >
+                  <Text style={styles.retryButtonText}>Volver al inicio</Text>
+                </Pressable>
+              )}
             </View>
-
-            {status === "running" ? (
-              <Text style={styles.helperText}>
-                {task.strictMode !== false
-                  ? "Modo estricto: el cronómetro se pausa si sales de Octopus."
-                  : "El cronómetro seguirá corriendo mientras Octopus esté en segundo plano."}
-              </Text>
-            ) : null}
-
-            {status === "completing" ? (
-              <Text style={styles.resultText}>Guardando la tarea como completada…</Text>
-            ) : null}
-            {status === "completed" ? (
-              <Text style={styles.resultText}>
-                ¡Tiempo cumplido! La tarea quedó marcada como hecha.
-              </Text>
-            ) : null}
-          </>
-        ) : null}
-
-        {status === "error" ? (
-          <View style={styles.errorPanel}>
-            <Text style={styles.errorText}>{errorMessage}</Text>
-            {task && remainingMs === 0 ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={handleRetry}
-                style={styles.retryButton}
-              >
-                <Text style={styles.retryButtonText}>Reintentar</Text>
-              </Pressable>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.replace("/home")}
-                style={styles.retryButton}
-              >
-                <Text style={styles.retryButtonText}>Volver al inicio</Text>
-              </Pressable>
-            )}
-          </View>
-        ) : null}
+          ) : null}
+        </View>
       </View>
     </SafeAreaView>
   );
@@ -308,9 +423,31 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 620,
     alignSelf: "center",
-    justifyContent: "space-between",
     paddingHorizontal: 24,
-    paddingVertical: 28,
+    paddingVertical: 16,
+  },
+  topBar: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 20,
+    backgroundColor: COLORS.panel,
+  },
+  backArrow: {
+    color: COLORS.text,
+    fontSize: 34,
+    lineHeight: 38,
+    marginTop: -4,
+  },
+  backButtonSpacer: {
+    width: 40,
   },
   brand: {
     color: COLORS.accent,
@@ -319,9 +456,15 @@ const styles = StyleSheet.create({
     letterSpacing: 1.5,
     textAlign: "center",
   },
-  taskPanel: {
+  focusContent: {
+    flex: 1,
+    justifyContent: "center",
+    gap: 16,
+    paddingVertical: 16,
+  },
+  taskCard: {
     alignItems: "center",
-    padding: 22,
+    padding: 20,
     borderRadius: 24,
     backgroundColor: COLORS.panel,
   },
@@ -346,17 +489,45 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   timerFace: {
-    width: 280,
-    height: 280,
+    width: 250,
+    height: 250,
     maxWidth: "100%",
     maxHeight: "100%",
     alignSelf: "center",
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 8,
-    borderColor: COLORS.accent,
-    borderRadius: 160,
-    backgroundColor: COLORS.panel,
+    marginTop: 18,
+  },
+  progressRing: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  progressTickRotation: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: "center",
+  },
+  progressTick: {
+    width: 4,
+    height: 10,
+    marginTop: 5,
+    borderRadius: 2,
+  },
+  progressTickActive: {
+    backgroundColor: COLORS.accent,
+  },
+  progressTickInactive: {
+    backgroundColor: "#28465d",
+  },
+  timerCenter: {
+    alignItems: "center",
+    justifyContent: "center",
   },
   timerLabel: {
     color: COLORS.muted,
